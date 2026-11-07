@@ -107,7 +107,7 @@ struct Transcript: View {
             // the first layout at the bottom and keeps it there while a
             // loading transcript grows upward, and it leaves a reader who
             // has scrolled up where they are when the tail grows.
-            .defaultScrollAnchor(.bottom)
+            .anchoredToNewest()
             .background(Color.canvas)
             .onChange(of: rows.count) { scroll(proxy) }
             .onChange(of: running) { scroll(proxy) }
@@ -166,6 +166,26 @@ struct Transcript: View {
             } else if !rows.isEmpty {
                 proxy.scrollTo(rows.count - 1, anchor: .bottom)
             }
+        }
+    }
+}
+
+private extension View {
+    /// The bottom anchor for the first layout and for size changes, but
+    /// not for alignment. All three together, over a lazy stack, can
+    /// loop (most likely: while rows are still estimated the content
+    /// measures shorter than the window, alignment shifts it down,
+    /// different rows get built and measured, it flips back). On the Mac that
+    /// loop ends in AppKit's "more Update Constraints in Window passes
+    /// than there are views" exception (seen opening a conversation that
+    /// ends in a wide table). A short conversation now sits at the top.
+    @ViewBuilder
+    func anchoredToNewest() -> some View {
+        if #available(iOS 18, macOS 15, *) {
+            defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        } else {
+            defaultScrollAnchor(.bottom)
         }
     }
 }
