@@ -188,6 +188,7 @@ hang forever.
 | `agents` | `GET /agent`, filtered to primary + non-hidden. `plan` = "Plan mode. Disallows all edit tools." |
 | prompt `agent` | passed to `prompt_async` / `POST /command` as `agent` |
 | `todos` | `todo.updated` event → `[{content, status}]`; `GET /session/{id}/todo` for a cold read |
+| `background` | 2.x only: `GET /api/shell` (running shells, each with `metadata.sessionID`) at the start of a prompt or watch, then `shell.created` / `shell.exited` / `shell.deleted`. A shell counts once its `shell` tool call succeeds with `metadata.status: "running"` (the adapter's `shell.backgrounded`); foreground shells never show. Always the complete list as `[{id, kind, title, started}]`, empty when nothing runs |
 | `session.delete` | `DELETE /session/{id}` |
 | `session.rename` | `PATCH /session/{id} {title}` |
 | `changes` | `GET /vcs` (branch) + `GET /vcs/diff?mode=git\|branch` |
@@ -612,6 +613,7 @@ back into the 1.x shapes, so nothing past the adapter branches.
 | MCP add/remove | `POST /mcp` | `PUT /api/experimental/mcp/{name}` (runtime only) |
 | Sharing | share/unshare | removed (also gone in 1.19.1) |
 | Todos | `todo.updated` | the `todowrite` tool's input, behind `experimental.todo` |
+| Background shells | none | `shell` tool with `background: true` returns at once (`metadata: {status: "running", shellID}`); the shell runs on, `GET /api/shell` lists it, `shell.exited` ends it, and OpenCode then enqueues a synthetic `<shell … state="completed">` message and starts a new execution by itself |
 | Subagents | `task` tool, child id in `metadata.sessionId`; `GET /session/{id}/children` | `subagent` tool, child id in `metadata.sessionID` via `session.tool.progress`; `GET /api/session?parentID=<id>`; `session.created` carries `parentID` |
 
 The config file keeps working: 2.x normalizes 1.x-shaped `opencode.json`

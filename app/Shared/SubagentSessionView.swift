@@ -47,7 +47,7 @@ struct SubagentSessionView: View {
             rows: turn.rows, diffs: turn.diffs, error: turn.error,
             running: turn.running, activity: turn.activity,
             turnStartedAt: turn.turnStartedAt,
-            todos: turn.todos, usage: turn.usage,
+            todos: turn.todos, backgroundWork: turn.backgroundWork, usage: turn.usage,
             loading: turn.loading,
             project: turn.project
         )
@@ -95,7 +95,7 @@ struct SubagentSessionView: View {
                 rows: turn.rows, diffs: turn.diffs, error: turn.error,
                 running: turn.running, activity: turn.activity,
                 turnStartedAt: turn.turnStartedAt,
-                todos: turn.todos, usage: turn.usage,
+                todos: turn.todos, backgroundWork: turn.backgroundWork, usage: turn.usage,
                 loading: turn.loading,
                 project: turn.project
             )

@@ -210,6 +210,28 @@ public struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     public var cancelled: Bool { status == "cancelled" }
 }
 
+/// Work the agent started and left running while its turn ended: a shell
+/// command it moved to the background (OpenCode 2's `shell` tool with
+/// `background: true`). OpenCode wakes the session by itself when one
+/// finishes, so between turns this is the only sign anything is going on.
+public struct BackgroundJob: Codable, Hashable, Identifiable, Sendable {
+    /// OpenCode's shell id (`sh_…`).
+    public var id: String
+    /// "shell" today; a subagent left running would be "subagent".
+    public var kind: String
+    /// What is running: the command line.
+    public var title: String
+    /// When it started, for the elapsed time.
+    public var started: Date?
+
+    public init(id: String, kind: String = "shell", title: String, started: Date? = nil) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.started = started
+    }
+}
+
 /// The state of the working tree — everything the agent has changed,
 /// accumulated, rather than one turn's worth.
 public struct WorkingChanges: Codable, Hashable, Sendable {

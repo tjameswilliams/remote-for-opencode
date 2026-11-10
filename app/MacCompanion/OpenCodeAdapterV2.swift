@@ -350,6 +350,35 @@ extension OpenCodeAdapter {
         name == "todo" || name == "todowrite"
     }
 
+    /// 2.x renamed `bash` to `shell`.
+    static func isShellTool(_ name: String?) -> Bool {
+        name == "shell" || name == "bash"
+    }
+
+    /// Shell commands still running in `directory`, with the session each
+    /// belongs to (`metadata.sessionID`). OpenCode lists only running ones;
+    /// exited commands drop out. Its own TUI counts these per session.
+    func v2RunningShells(directory: String) async throws -> [(sessionID: String?, task: BackgroundJob)] {
+        let list = try await v2Get("/api/shell", directory: directory) as? [[String: Any]] ?? []
+        return list.compactMap { shell in
+            guard let id = shell["id"] as? String, shell["status"] as? String == "running"
+            else { return nil }
+            return (
+                (shell["metadata"] as? [String: Any])?["sessionID"] as? String,
+                Self.backgroundJob(shellID: id, info: shell)
+            )
+        }
+    }
+
+    /// A `Shell.Info` (from the list or a `shell.created` event) as a task.
+    static func backgroundJob(shellID: String, info: [String: Any]) -> BackgroundJob {
+        let started = ((info["time"] as? [String: Any])?["started"] as? Double)
+            .map { Date(timeIntervalSince1970: $0 / 1000) }
+        return BackgroundJob(
+            id: shellID, kind: "shell", title: info["command"] as? String ?? "", started: started
+        )
+    }
+
     /// 1.x's `git` mode (working tree against HEAD) is 2.x's `working`.
     func v2WorkingChanges(directory: String, mode: String) async throws -> WorkingChanges {
         let vcs = try await v2Get("/api/vcs", directory: directory) as? [String: Any] ?? [:]

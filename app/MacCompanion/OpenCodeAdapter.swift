@@ -1034,6 +1034,13 @@ struct OpenCodeAdapter {
         return .some(info["parentID"] as? String)
     }
 
+    /// Shell commands running in `directory`, tagged with their session.
+    /// 1.x has no background shells, so nothing.
+    func runningShells(directory: String) async throws -> [(sessionID: String?, task: BackgroundJob)] {
+        guard api == .v2 else { return [] }
+        return try await v2RunningShells(directory: directory)
+    }
+
     /// A session's subagent sessions, newest first.
     func children(of sessionID: String, directory: String) async throws -> [(id: String, title: String?)] {
         let list: [[String: Any]]

@@ -21,8 +21,10 @@ import Foundation
 /// and reasoning become parts with deltas, tools become tool parts as they
 /// progress, the end of an execution becomes `session.idle` (after a
 /// `session.error` when it failed), forms become questions, and permission
-/// asks are renamed field by field. Anything else passes through under its
-/// own name so the stall watchdog still sees the session making progress.
+/// asks are renamed field by field. A shell tool that returns with its
+/// command still running adds `shell.backgrounded`. Anything else passes
+/// through under its own name (`shell.created`, `shell.exited` among them)
+/// so the stall watchdog still sees the session making progress.
 ///
 /// One translator per subscription: tool events after the first carry only
 /// an id, so the tool's name and input are remembered from earlier ones.
@@ -118,6 +120,18 @@ final class OpenCodeEventsV2: @unchecked Sendable {
             if type == "session.tool.called", OpenCodeAdapter.isTodoTool(name),
                let todos = toolInputs[id]?["todos"] {
                 out.append(v1("todo.updated", ["sessionID": sessionID as Any, "todos": todos]))
+            }
+            // A shell the agent sent to the background: the tool returns
+            // at once with the command still running. Said separately so
+            // the pump can show it until `shell.exited`.
+            if type == "session.tool.success", OpenCodeAdapter.isShellTool(name),
+               let metadata = toolMetadata[id], metadata["status"] as? String == "running",
+               let shellID = metadata["shellID"] as? String {
+                out.append(v1("shell.backgrounded", [
+                    "sessionID": sessionID as Any,
+                    "shellID": shellID,
+                    "command": toolInputs[id]?["command"] as? String ?? "",
+                ]))
             }
             if type == "session.tool.success" || type == "session.tool.failed" {
                 toolNames[id] = nil

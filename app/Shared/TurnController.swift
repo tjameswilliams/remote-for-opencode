@@ -26,6 +26,10 @@ final class TurnController: ObservableObject {
     @Published private(set) var rows: [TurnPart] = []
     @Published private(set) var diffs: [FileDiff] = []
     @Published private(set) var todos: [TodoItem] = []
+    /// Commands the agent left running in the background. OpenCode wakes
+    /// the session by itself when one finishes, so while the transcript
+    /// sits idle this is what says it is not done yet.
+    @Published private(set) var backgroundWork: [BackgroundJob] = []
     @Published private(set) var running = false
     /// A cold load is in flight: the thread was opened empty and its
     /// history is still landing. The transcript shows a wait while the
@@ -186,6 +190,8 @@ final class TurnController: ObservableObject {
                 diffs = event.diffs ?? []
             case "todos":
                 todos = event.todos ?? []
+            case "background":
+                backgroundWork = event.background ?? []
             case "usage":
                 if let usage = event.usage { self.usage = usage }
             case "idle", "done":
@@ -285,6 +291,8 @@ final class TurnController: ObservableObject {
             upsert(part)
         case "todos":
             todos = event.todos ?? []
+        case "background":
+            backgroundWork = event.background ?? []
         case "diff":
             diffs = event.diffs ?? []
         case "usage":

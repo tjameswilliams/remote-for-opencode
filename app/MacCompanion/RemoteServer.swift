@@ -1190,6 +1190,30 @@ enum TurnRunner {
             emit(e)
         }
 
+        // Shell commands the agent left running when its tool call
+        // returned. OpenCode lists every running shell with the session
+        // that started it, foreground ones included, so a shell is held
+        // aside on `shell.created` and shown only once its tool call came
+        // back with it still running (`shell.backgrounded`). Whatever is
+        // already running when the pump starts was backgrounded before it.
+        var background: [String: BackgroundJob] = [:]
+        var foreground: [String: BackgroundJob] = [:]
+        func emitBackground() {
+            var e = Wire.Event(kind: "background")
+            e.background = background.values.sorted {
+                ($0.started ?? .distantPast, $0.id) < ($1.started ?? .distantPast, $1.id)
+            }
+            e.session = sessionID
+            emit(e)
+        }
+        // Always sent, empty or not: a watch picking up again after
+        // OpenCode restarted must clear what the client still shows.
+        for shell in (try? await adapter.runningShells(directory: directory)) ?? []
+        where shell.sessionID.map(family.contains) ?? false {
+            background[shell.task.id] = shell.task
+        }
+        emitBackground()
+
         for try await event in events {
             // The invocation itself failed — a rejected command name, a
             // model that doesn't exist. No session event will ever say
@@ -1363,6 +1387,25 @@ enum TurnRunner {
                 var e = Wire.Event(kind: "failed")
                 e.text = message
                 emit(e)
+            case "shell.created":
+                guard let info = properties["info"] as? [String: Any],
+                      let id = info["id"] as? String,
+                      let owner = (info["metadata"] as? [String: Any])?["sessionID"] as? String,
+                      family.contains(owner)
+                else { continue }
+                foreground[id] = OpenCodeAdapter.backgroundJob(shellID: id, info: info)
+            case "shell.backgrounded":
+                guard let owner = properties["sessionID"] as? String, family.contains(owner),
+                      let id = properties["shellID"] as? String
+                else { continue }
+                background[id] = foreground.removeValue(forKey: id) ?? BackgroundJob(
+                    id: id, title: properties["command"] as? String ?? "", started: Date()
+                )
+                emitBackground()
+            case "shell.exited", "shell.deleted":
+                guard let id = properties["id"] as? String else { continue }
+                foreground[id] = nil
+                if background.removeValue(forKey: id) != nil { emitBackground() }
             case "session.idle":
                 guard properties["sessionID"] as? String == sessionID else { continue }
                 // Whatever the throttle held back, send now — the last

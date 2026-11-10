@@ -164,7 +164,7 @@ public enum Wire {
     /// - handshake: `challenge`, `ready`, `failed`, `done`
     /// - answers:   `status`, `projects`, `sessions`, `part`, `permission`,
     ///              `diff`, `idle`, `transcript` (the header of a
-    ///              newest-first transcript answer)
+    ///              newest-first transcript answer), `background`
     /// - reconnection: `unknown` (resume for a turn the Mac never heard of —
     ///   ask again, nothing is wrong), `interrupted` (synthesised locally by
     ///   MacLink when a transport dies mid-answer; never on the wire)
@@ -193,6 +193,10 @@ public enum Wire {
         public var agents: [AgentInfo]?
         /// On `todos`: the agent's plan for this turn, as it evolves.
         public var todos: [TodoItem]?
+        /// On `background`: everything the session has running in the
+        /// background right now, complete each time; empty means nothing.
+        /// Sent at the start of a prompt or watch and whenever it changes.
+        public var background: [BackgroundJob]?
         /// On `changes`: the working tree's accumulated state.
         public var changes: WorkingChanges?
         /// On `mcp`: the MCP servers this OpenCode configures, with their

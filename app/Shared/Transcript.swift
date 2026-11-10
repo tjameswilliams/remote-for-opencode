@@ -16,6 +16,9 @@ struct Transcript: View {
     let activity: String
     var turnStartedAt: Date = .init()
     var todos: [TodoItem] = []
+    /// Commands the agent left running; shown at the foot of the thread
+    /// so an idle transcript does not read as finished.
+    var backgroundWork: [BackgroundJob] = []
     /// The session's context occupancy, when the Mac has reported it.
     var usage: TurnUsage?
     /// History is on its way. While it lands the view stays pinned to
@@ -28,6 +31,7 @@ struct Transcript: View {
     var project: String?
 
     private static let indicatorID = "working"
+    private static let backgroundID = "background"
     @Environment(\.openFile) private var openFile
     @Environment(\.fileLinks) private var fileLinks
     @ScaledMetric(relativeTo: .body) private var betweenParts: CGFloat = 12
@@ -71,6 +75,11 @@ struct Transcript: View {
                             .foregroundStyle(Color.inkMuted)
                             .padding(.top, betweenParts)
                     }
+                    if !backgroundWork.isEmpty {
+                        BackgroundWork(tasks: backgroundWork)
+                            .id(Self.backgroundID)
+                            .padding(.top, betweenParts)
+                    }
                     if loading, rows.isEmpty {
                         // The only blank transcript that means "wait":
                         // small and muted, gone the moment the tail lands.
@@ -111,6 +120,7 @@ struct Transcript: View {
             .background(Color.canvas)
             .onChange(of: rows.count) { scroll(proxy) }
             .onChange(of: running) { scroll(proxy) }
+            .onChange(of: backgroundWork.isEmpty) { scroll(proxy) }
         }
     }
 
@@ -163,6 +173,8 @@ struct Transcript: View {
         withTransaction(transaction) {
             if running {
                 proxy.scrollTo(Self.indicatorID, anchor: .bottom)
+            } else if !backgroundWork.isEmpty {
+                proxy.scrollTo(Self.backgroundID, anchor: .bottom)
             } else if !rows.isEmpty {
                 proxy.scrollTo(rows.count - 1, anchor: .bottom)
             }
