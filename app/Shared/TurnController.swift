@@ -242,6 +242,40 @@ final class TurnController: ObservableObject {
         var usage: TurnUsage?
         var running = false
         var permission: PermissionRequest?
+        /// Play the turn out in time (parts landing one by one, text
+        /// streaming) instead of showing it finished. For recordings.
+        var live = false
+        /// What the agent goes on to do once the ask is allowed.
+        var afterAllow: [TurnPart] = []
+    }
+
+    private var harnessAfterAllow: [TurnPart] = []
+
+    /// Lands parts the way a real turn does: tools tick from running to
+    /// done, prose arrives a few words at a time.
+    private func harnessPlay(_ parts: [TurnPart]) async {
+        for part in parts {
+            if part.type == "text" || part.type == "reasoning" {
+                let words = (part.text ?? "").split(separator: " ", omittingEmptySubsequences: false)
+                var shown = part
+                shown.text = ""
+                rows.append(shown)
+                for start in stride(from: 0, to: words.count, by: 3) {
+                    shown.text = words[..<min(start + 3, words.count)].joined(separator: " ")
+                    rows[rows.count - 1] = shown
+                    try? await Task.sleep(for: .milliseconds(85))
+                }
+            } else if part.type == "tool" {
+                var shown = part
+                shown.status = "running"
+                rows.append(shown)
+                try? await Task.sleep(for: .milliseconds(700))
+                rows[rows.count - 1] = part
+            } else {
+                rows.append(part)
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
     }
 
     static var harness: ((String?) -> HarnessTurn?)?
@@ -338,6 +372,25 @@ final class TurnController: ObservableObject {
     // MARK: - Approvals
 
     func answer(_ request: PermissionRequest, with answer: PermissionAnswer) {
+        #if DEBUG
+        if Self.harness != nil {
+            permission = nil
+            let rest = harnessAfterAllow
+            harnessAfterAllow = []
+            guard answer.reply != "reject", !rest.isEmpty else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                await harnessPlay(rest)
+                todos = todos.map { item in
+                    var done = item
+                    done.status = "completed"
+                    return done
+                }
+                running = false
+            }
+            return
+        }
+        #endif
         Task {
             // Biometrics stand in front of granting, never of declining.
             if answer.reply != "reject", await !Approver.confirm() { return }
@@ -383,6 +436,23 @@ final class TurnController: ObservableObject {
         #if DEBUG
         if let harness = Self.harness {
             guard let mock = harness(session) else { return }
+            if mock.live {
+                guard rows.isEmpty else { return }
+                harnessAfterAllow = mock.afterAllow
+                running = true
+                turnStartedAt = Date()
+                usage = mock.usage
+                await harnessPlay(mock.rows)
+                todos = mock.todos
+                try? await Task.sleep(for: .milliseconds(900))
+                if let ask = mock.permission {
+                    permission = ask
+                } else {
+                    diffs = mock.diffs
+                    running = false
+                }
+                return
+            }
             rows = mock.rows
             diffs = mock.diffs
             todos = mock.todos

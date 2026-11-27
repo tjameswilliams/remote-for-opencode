@@ -131,7 +131,13 @@ struct HarnessView: View {
                 turn.diffs = [.init(file: "src/middleware/rateLimit.ts", additions: 41, deletions: 0, status: "added")]
                 turn.todos = Content.rateTodos
                 turn.permission = ask
+                turn.afterAllow = [
+                    .init(type: "tool", id: "t3", tool: "bash", status: "completed"),
+                    .init(type: "text", id: "y", text: Content.rateDone),
+                ]
             }
+            // `-live YES`: the turn plays out in time, for recordings.
+            turn.live = UserDefaults.standard.bool(forKey: "live")
             return turn
         }
         return HomeView().environmentObject(PushManager()).task { mockAll() }
@@ -446,6 +452,11 @@ private enum Content {
 
     The counts live in a new `rate_limits` table, so the next step is the \
     migration that creates it.
+    """
+
+    static let rateDone = """
+    The migration ran and `rate_limits` exists. A 61st request inside a minute \
+    now gets a 429 with a `Retry-After` header, and the four new tests pass.
     """
 
     static let rateTodos: [TodoItem] = [
