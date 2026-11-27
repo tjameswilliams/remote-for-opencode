@@ -156,4 +156,6 @@ Not done:
   (export checked: `aps-environment: production`, iCloud Production). The
   export needed an Apple account signed in to Xcode, which had gone
   missing.
-- Not submitted for review.
+
+Submitted for review 2026-11-27, 1:52 PM: version 1.8 (12), status Waiting
+for Review, automatic release on approval.
