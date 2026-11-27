@@ -129,3 +129,31 @@ Do not add "duo", "iphone" or "fold": trademarked terms in keywords are a
 - [ ] Update promotional text, What's New and the description.
 - [ ] Re-confirm the demo video in the Notes field (standing obligation,
       see `app-store.md`).
+
+## Status, 2026-11-27
+
+Done in App Store Connect, on version 1.8 (Prepare for Submission):
+
+- Promotional text, What's New, the "MADE FOR IPHONE DUO" description
+  section and the review note's 1.8 sentence, all saved.
+- **Search Results asset**: `docs/assets/app-store/search/search-results-duo.mp4`
+  (1920 x 1280, 18.5 s). This slot is new: one 3:2 image or video, 5 to
+  30 seconds, that loops muted in search results. Art safe area at
+  1920 x 1280 is the centre 1084 x 515; the footage is 1280 wide, so its
+  edges may crop in some placements. Check with the Preview button.
+- **iPhone Duo set**: the preview and all six screenshots uploaded through
+  the page's file input and were kept (1 of 3 previews, 6 of 10
+  screenshots).
+
+Not done:
+
+- The iPhone set still holds the three previews and four screenshots
+  carried over from 1.7. It is full (three previews), so
+  `iphone/approve-preview.mp4` and the four new screenshots are not
+  uploaded; replacing means removing the old ones first.
+- No Header asset (21:9, 3840 x 1646).
+- **No build.** The archive is at `build/phone-1.8/Phone.xcarchive`, but
+  the export failed with "No Accounts": Xcode has no Apple account signed
+  in. Sign in under Xcode, Settings, Accounts, then run the two
+  `-exportArchive` commands from `releasing.md` with `B=build/phone-1.8`.
+- Not submitted for review.
