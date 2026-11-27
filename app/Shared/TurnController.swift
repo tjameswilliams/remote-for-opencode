@@ -231,7 +231,26 @@ final class TurnController: ObservableObject {
     /// one long-lived `watch` request open; the Mac relays the session's
     /// events as they happen and this folds them into the same rows the
     /// turn stream fills, deduped by part id.
+    #if DEBUG
+    /// A canned conversation for tools/uiharness, which has no Mac to ask:
+    /// what a session's screen shows, by session id. Debug-only so a
+    /// shipped build cannot reach it.
+    struct HarnessTurn {
+        var rows: [TurnPart] = []
+        var diffs: [FileDiff] = []
+        var todos: [TodoItem] = []
+        var usage: TurnUsage?
+        var running = false
+        var permission: PermissionRequest?
+    }
+
+    static var harness: ((String?) -> HarnessTurn?)?
+    #endif
+
     func watch() {
+        #if DEBUG
+        if Self.harness != nil { return }
+        #endif
         guard watchTask == nil, session != nil else { return }
         // Weak throughout: the watch must not keep a dismissed screen's
         // controller alive — deinit's cancel is what ends it, and a strong
@@ -361,6 +380,19 @@ final class TurnController: ObservableObject {
     /// order request and sends reading order with no header; that case
     /// is collected whole and painted once at the end.
     func loadTranscript() async {
+        #if DEBUG
+        if let harness = Self.harness {
+            guard let mock = harness(session) else { return }
+            rows = mock.rows
+            diffs = mock.diffs
+            todos = mock.todos
+            usage = mock.usage
+            running = mock.running
+            permission = mock.permission
+            turnStartedAt = Date().addingTimeInterval(-9)
+            return
+        }
+        #endif
         guard let session else { return }
         var request = Wire.Request(kind: "transcript")
         request.session = session

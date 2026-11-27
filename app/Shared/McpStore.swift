@@ -91,7 +91,19 @@ final class McpStore: ObservableObject {
     }
     #endif
 
+    #if DEBUG
+    /// Set by tools/uiharness so a conversation built by the real session
+    /// screen, which owns its store, still shows the mock roster.
+    static var harness = false
+    #endif
+
     func loadIfNeeded() async {
+        #if DEBUG
+        if Self.harness {
+            mockForHarness()
+            return
+        }
+        #endif
         guard !loaded, !loading else { return }
         await load()
     }

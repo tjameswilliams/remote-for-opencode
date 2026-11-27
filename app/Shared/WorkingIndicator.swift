@@ -75,9 +75,9 @@ struct WorkingIndicator: View {
     private func label(after elapsed: TimeInterval) -> String {
         switch elapsed {
         case ..<10: return activity
-        case ..<20: return "\(activity) — still going"
-        case ..<45: return "\(activity) — this one's taking a while"
-        default: return "\(activity) — still working, Stop is available"
+        case ..<20: return "\(activity), still going"
+        case ..<45: return "\(activity), this one's taking a while"
+        default: return "\(activity), still working. Stop is available"
         }
     }
 }

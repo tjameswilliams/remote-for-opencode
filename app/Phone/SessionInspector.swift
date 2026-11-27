@@ -11,6 +11,9 @@ struct WorkspaceLayout {
     /// Folds the session list away, so a pane opening on the other side
     /// takes its width from the list and not from the conversation.
     var hideList: () -> Void = {}
+    /// Leaves the conversation: up one level if something was pushed on
+    /// top of it, back to the list otherwise.
+    var back: () -> Void = {}
 }
 
 private struct WorkspaceLayoutKey: EnvironmentKey {
@@ -126,6 +129,7 @@ private struct InspectorChanges: View {
     @State private var error: String?
     @State private var selected: String?
     @State private var sideBySide: FileDiff?
+    @State private var railed = false
 
     private var current: FileDiff? {
         changes?.files.first { $0.file == selected }
@@ -150,9 +154,14 @@ private struct InspectorChanges: View {
                 SplitDiff(diff: diff)
                     .navigationTitle(name(diff))
                     .navigationBarTitleDisplayMode(.inline)
+                    .modifier(RailReader(railed: $railed))
                     .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Done") { sideBySide = nil }
+                        // At the foot of the side rail where there is
+                        // one, within reach of the thumb that opened it.
+                        ToolbarItem(placement: railed ? .bottomBar : .topBarTrailing) {
+                            Button { sideBySide = nil } label: {
+                                Label("Done", systemImage: "checkmark")
+                            }
                         }
                     }
             } }
@@ -261,6 +270,31 @@ private struct InspectorChanges: View {
             case "failed": error = event.text
             default: break
             }
+        }
+    }
+}
+
+/// Reports whether the system has stood the bars up along a side edge.
+/// The environment value only exists from iOS 27.1; before that, bars are
+/// always horizontal.
+struct RailReader: ViewModifier {
+    @Binding var railed: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            content.modifier(Reader(railed: $railed))
+        } else {
+            content
+        }
+    }
+
+    @available(iOS 27.1, *)
+    private struct Reader: ViewModifier {
+        @Binding var railed: Bool
+        @Environment(\.toolbarVerticalEdge) private var edge
+
+        func body(content: Content) -> some View {
+            content.onChange(of: edge, initial: true) { railed = edge != nil }
         }
     }
 }

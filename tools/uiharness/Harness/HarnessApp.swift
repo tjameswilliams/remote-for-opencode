@@ -12,7 +12,15 @@ import SwiftUI
 @main
 struct HarnessApp: App {
     var body: some Scene {
-        WindowGroup { HarnessView().modifier(Probe()) }
+        WindowGroup {
+            // `-probe YES` overlays the scene's size and size classes;
+            // off by default so a screenshot is the app and nothing else.
+            if UserDefaults.standard.bool(forKey: "probe") {
+                HarnessView().modifier(Probe())
+            } else {
+                HarnessView()
+            }
+        }
             .commands { PhoneCommands() }
     }
 }
@@ -45,28 +53,45 @@ struct HarnessView: View {
 
     /// The real launcher against a made-up Mac: list beside conversation
     /// on a wide window, list then conversation on a narrow one.
+    private static var selected = false
+
     private var launcher: some View {
+        let now = Date()
+        func session(_ id: String, _ title: String, _ folder: String, _ minutes: Double) -> Session {
+            Session(id: id, title: title, directory: "/Users/sam/code/\(folder)",
+                    updated: now.addingTimeInterval(-minutes * 60))
+        }
+        let ask = PermissionRequest(
+            id: "p1", permission: "bash",
+            patterns: ["npm run db:migrate"],
+            always: ["npm run *"], risk: "high"
+        ).with(session: "ses_rate")
         HomeView.harnessData = (
             projects: [
-                Project(id: "chat", worktree: "/Users/t/chat", name: "Chat", scratch: true),
-                Project(id: "p1", worktree: "/Users/t/app", name: "app", updated: Date()),
-                Project(id: "p2", worktree: "/Users/t/site", name: "site"),
+                Project(id: "chat", worktree: "/Users/sam/chat", name: "Chat", scratch: true),
+                Project(id: "p1", worktree: "/Users/sam/code/weather-api", name: "weather-api", updated: now),
+                Project(id: "p2", worktree: "/Users/sam/code/portfolio-site", name: "portfolio-site"),
+                Project(id: "p3", worktree: "/Users/sam/code/notes-ios", name: "notes-ios"),
             ],
-            sessions: (1 ... 6).map {
-                Session(
-                    id: "ses_\($0)", title: "Fix the token refresh race, part \($0)",
-                    directory: $0 < 5 ? "/Users/t/app" : "/Users/t/site",
-                    updated: Date().addingTimeInterval(Double(-$0) * 600)
-                )
-            },
-            waiting: [
-                WaitingAsk(directory: "/Users/t/app", kind: .permission(PermissionRequest(
-                    id: "p1", permission: "bash",
-                    patterns: ["rm -rf ./build && npm publish --access public"],
-                    always: ["rm *"], risk: "high"
-                ).with(session: "ses_2"))),
-            ]
+            sessions: [
+                session("ses_token", "Fix the token refresh race", "weather-api", 2),
+                session("ses_rate", "Add rate limiting to /forecast", "weather-api", 9),
+                session("ses_cache", "Cache forecasts for offline use", "weather-api", 140),
+                session("ses_swift6", "Move the client to Swift 6", "weather-api", 900),
+                session("ses_dark", "Dark mode for the project grid", "portfolio-site", 300),
+                session("ses_images", "Speed up image loading", "portfolio-site", 2000),
+                session("ses_sync", "Sync notes across devices", "notes-ios", 4000),
+            ],
+            // `-asks NO` for a list with nothing waiting.
+            waiting: UserDefaults.standard.object(forKey: "asks") as? String == "NO"
+                ? [] : [WaitingAsk(directory: "/Users/sam/code/weather-api", kind: .permission(ask))]
         )
+        // Once per launch: this body runs again on every redraw, and a
+        // conversation the user backed out of must stay closed.
+        if !Self.selected {
+            Self.selected = true
+            HomeView.harnessSelection = UserDefaults.standard.string(forKey: "select")
+        }
         ChangesView.harnessChanges = WorkingChanges(
             branch: "fix/token-race",
             files: [
@@ -74,9 +99,42 @@ struct HarnessView: View {
                       additions: 18, deletions: 6, status: "modified"),
                 .init(file: "Tests/AuthTests/TokenStoreTests.swift", patch: Content.patch,
                       additions: 42, deletions: 0, status: "added"),
+                .init(file: "Sources/Auth/AuthClient.swift", patch: Content.patch,
+                      additions: 4, deletions: 9, status: "modified"),
             ]
         )
-        return HomeView().environmentObject(PushManager())
+        McpStore.harness = true
+        TurnController.harness = { id in
+            guard id != nil else { return nil }
+            var turn = TurnController.HarnessTurn(
+                rows: [
+                    .init(type: "user", text: "The token refresh races when two requests 401 at once. Fix it."),
+                    .init(type: "reasoning", id: "r", text: Content.reasoning),
+                    .init(type: "tool", id: "t1", tool: "read", status: "completed",
+                          file: "/Users/sam/code/weather-api/Sources/Auth/TokenStore.swift"),
+                    .init(type: "tool", id: "t2", tool: "edit", status: "completed"),
+                    .init(type: "text", id: "x", text: Content.answer),
+                ],
+                diffs: [.init(file: "Sources/Auth/TokenStore.swift", additions: 18, deletions: 6, status: "modified")],
+                todos: Content.todos,
+                usage: .init(input: 31_400, output: 2_800, cacheRead: 9_100, cost: 0.34, contextLimit: 200_000),
+                running: true
+            )
+            if id == "ses_rate" {
+                turn.rows = [
+                    .init(type: "user", text: "Add rate limiting to /forecast: 60 requests a minute per API key."),
+                    .init(type: "tool", id: "t1", tool: "read", status: "completed",
+                          file: "/Users/sam/code/weather-api/src/routes/forecast.ts"),
+                    .init(type: "tool", id: "t2", tool: "edit", status: "completed"),
+                    .init(type: "text", id: "x", text: Content.rateLimit),
+                ]
+                turn.diffs = [.init(file: "src/middleware/rateLimit.ts", additions: 41, deletions: 0, status: "added")]
+                turn.todos = Content.rateTodos
+                turn.permission = ask
+            }
+            return turn
+        }
+        return HomeView().environmentObject(PushManager()).task { mockAll() }
     }
 
     private var stack: some View {
@@ -381,6 +439,21 @@ private enum Content {
 
     I haven't changed anything — say the word and I'll start with (1).
     """
+
+    static let rateLimit = """
+    The limiter is written as middleware in `rateLimit.ts` and wired into the \
+    forecast route. It counts requests per API key in a sliding one minute window.
+
+    The counts live in a new `rate_limits` table, so the next step is the \
+    migration that creates it.
+    """
+
+    static let rateTodos: [TodoItem] = [
+        .init(id: "1", content: "Write the sliding window limiter", status: "completed"),
+        .init(id: "2", content: "Wire it into the forecast route", status: "completed"),
+        .init(id: "3", content: "Create the rate_limits table", status: "in_progress"),
+        .init(id: "4", content: "Add tests for the 429 path", status: "pending"),
+    ]
 
     static let todos: [TodoItem] = [
         .init(id: "1", content: "Reproduce the race in a test", status: "completed"),

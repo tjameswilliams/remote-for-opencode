@@ -58,6 +58,8 @@ struct HomeView: View {
     /// The list stays beside the conversation wherever there is room;
     /// left to itself the system hides it behind a button.
     @State private var columns: NavigationSplitViewVisibility = .all
+    /// Which of the two shows when there is only room for one.
+    @State private var compactColumn: NavigationSplitViewColumn = .sidebar
     /// The pane on the far side of the conversation (changes and plan),
     /// which the showing conversation opens and fills.
     @StateObject private var inspector = WorkspaceInspector()
@@ -67,7 +69,7 @@ struct HomeView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
+        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
             sidebar
         } detail: {
             NavigationStack(path: $path) {
@@ -100,7 +102,15 @@ struct HomeView: View {
         .environmentObject(inspector)
         .environment(\.workspaceLayout, WorkspaceLayout(
             wide: sizeClass == .regular,
-            hideList: { columns = .detailOnly }
+            hideList: { columns = .detailOnly },
+            back: {
+                if path.isEmpty {
+                    selection = nil
+                    compactColumn = .sidebar
+                } else {
+                    path.removeLast()
+                }
+            }
         ))
         .focusedSceneValue(\.launcherActions, LauncherActions(
             newChat: {
@@ -113,7 +123,10 @@ struct HomeView: View {
             nextSession: { step(1) }
         ))
         // Whatever was pushed on top belonged to the previous selection.
-        .onChange(of: selection) { path = NavigationPath() }
+        .onChange(of: selection) {
+            path = NavigationPath()
+            if selection != nil { compactColumn = .detail }
+        }
         // Opening out from a narrow window with a conversation showing,
         // the system leaves the list hidden. The point of the extra
         // width is to have both.
@@ -299,6 +312,8 @@ struct HomeView: View {
     /// Stands in for the Mac in tools/uiharness, which has none to ask.
     /// Debug-only so a shipped build cannot reach it.
     static var harnessData: (projects: [Project], sessions: [Session], waiting: [WaitingAsk])?
+    /// The session the harness wants open when the lists land.
+    static var harnessSelection: String?
     #endif
 
     private func load() async {
@@ -308,6 +323,13 @@ struct HomeView: View {
             sessions = mock.sessions
             waiting = mock.waiting
             reachable = true
+            if selection == nil, let id = Self.harnessSelection,
+               let session = mock.sessions.first(where: { $0.id == id }) {
+                // Once: the list loads again each time it comes back
+                // on screen, and must not undo a Back.
+                Self.harnessSelection = nil
+                selection = .session(session)
+            }
             return
         }
         #endif

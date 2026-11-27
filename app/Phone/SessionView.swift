@@ -19,6 +19,9 @@ struct SessionView: View {
     @Environment(\.workspaceLayout) private var layout
     /// The pane beside the conversation, on a window wide enough for one.
     @EnvironmentObject private var inspector: WorkspaceInspector
+    /// The bars run down the side of the screen (a folding iPhone, in
+    /// most of its poses) and not across the top.
+    @State private var railed = false
     @StateObject private var dictation = Dictation()
     @ObservedObject private var models = ModelStore.shared
     @ObservedObject private var commands = CommandStore.shared
@@ -98,7 +101,9 @@ struct SessionView: View {
                 project: turn.project,
                 readingWidth: Measure.reading
             )
-            if asksInline { approvals }
+            // The prompt bar's own side margin, so the card and the bar
+            // below it share an edge.
+            if asksInline { approvals.padding(.horizontal, 10) }
             if let matches = paletteMatches {
                 CommandPalette(commands: matches) { command in
                     // Leave a trailing space when the command wants
@@ -127,8 +132,19 @@ struct SessionView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        // Down the side, the system's back button lands in the upper part
+        // of the rail, out of the thumb's reach. Ours takes its place at
+        // the foot, with the other two.
+        .navigationBarBackButtonHidden(railed && !layout.wide)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            if railed, !layout.wide {
+                ToolbarItem(placement: .bottomBar) {
+                    Button { layout.back() } label: {
+                        Label("Back", systemImage: "chevron.backward")
+                    }
+                }
+            }
+            ToolbarItem(placement: actionPlacement) {
                 // Icon and title both: a bar that runs down the side of
                 // the screen only takes items that have the pair.
                 Button { files = FilesTarget(file: nil, line: nil) } label: {
@@ -136,7 +152,7 @@ struct SessionView: View {
                 }
                 .accessibilityLabel("Browse files")
             }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: actionPlacement) {
                 Button {
                     if layout.wide { toggle(.changes) } else { showingChanges = true }
                 } label: {
@@ -145,6 +161,7 @@ struct SessionView: View {
                 .accessibilityLabel("Review changes")
             }
         }
+        .modifier(RailReader(railed: $railed))
         .environment(\.openFile, OpenFileAction { path, line in files = FilesTarget(file: path, line: line) })
         .environment(\.fileLinks, fileBrowser.links)
         .focusedSceneValue(\.conversationActions, ConversationActions(
@@ -253,6 +270,14 @@ struct SessionView: View {
         .onChange(of: dictation.error) {
             if let message = dictation.error { turn.error = message }
         }
+    }
+
+    /// Where Files and Changes go. Across the top they sit at the bar's
+    /// trailing end, as always. Down the side, the top of the rail is the
+    /// far corner of the screen from the hand holding it, so they move to
+    /// the rail's foot, where a thumb already is.
+    private var actionPlacement: ToolbarItemPlacement {
+        railed ? .bottomBar : .topBarTrailing
     }
 
     private func show(_ tab: SessionInspectorTab) {
