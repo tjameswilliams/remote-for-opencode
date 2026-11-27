@@ -88,6 +88,16 @@ struct ModelMenu: View {
 /// because it changes what the whole screen means.
 struct AgentMenu: View {
     @ObservedObject var agents: AgentStore
+    /// Icon only, for a prompt bar too narrow to spell the name out.
+    var compact = false
+
+    private var symbol: String {
+        switch agents.selected?.name ?? "build" {
+        case "plan": "eye"
+        case "build": "hammer"
+        default: "person.crop.circle"
+        }
+    }
 
     var body: some View {
         Menu {
@@ -105,16 +115,21 @@ struct AgentMenu: View {
             }
         } label: {
             HStack(spacing: 4) {
-                if agents.isReadOnly {
-                    Image(systemName: "eye")
-                        .font(.system(size: 11, weight: .semibold))
+                if compact {
+                    Image(systemName: symbol)
+                        .font(.system(size: 14, weight: .semibold))
+                } else {
+                    if agents.isReadOnly {
+                        Image(systemName: "eye")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    Text(agents.label).lineLimit(1)
                 }
-                Text(agents.label).lineLimit(1)
             }
             .font(.subheadline)
             .foregroundStyle(agents.isReadOnly ? Color.clay : Color.primary)
-            .padding(.horizontal, 12)
-            .frame(height: 36)
+            .padding(.horizontal, compact ? 0 : 12)
+            .frame(width: compact ? 36 : nil, height: 36)
             .background(
                 Capsule().fill(agents.isReadOnly
                     ? Color.clay.opacity(0.15) : Color.primary.opacity(0.08))
@@ -132,6 +147,9 @@ struct AgentMenu: View {
 /// saying out loud.
 struct McpMenu: View {
     @ObservedObject var mcp: McpStore
+    /// Icon only, for a prompt bar too narrow to spell the count out. The
+    /// tint still says when some servers are off.
+    var compact = false
 
     var body: some View {
         Menu {
@@ -166,13 +184,13 @@ struct McpMenu: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "wrench.and.screwdriver")
-                    .font(.system(size: 11, weight: .semibold))
-                Text(mcp.label).lineLimit(1)
+                    .font(.system(size: compact ? 14 : 11, weight: .semibold))
+                if !compact { Text(mcp.label).lineLimit(1) }
             }
             .font(.subheadline)
             .foregroundStyle(mcp.filtered ? Color.clay : Color.primary)
-            .padding(.horizontal, 12)
-            .frame(height: 36)
+            .padding(.horizontal, compact ? 0 : 12)
+            .frame(width: compact ? 36 : nil, height: 36)
             .background(
                 Capsule().fill(mcp.filtered
                     ? Color.clay.opacity(0.15) : Color.primary.opacity(0.08))

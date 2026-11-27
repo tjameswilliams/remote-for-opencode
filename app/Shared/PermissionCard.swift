@@ -250,12 +250,19 @@ struct CardButton: ButtonStyle {
     var tint: Color = .ink
     var filled = false
 
+    /// A pointer can hit 28pt; a finger needs 44.
+    #if os(iOS)
+    private let height: CGFloat = 44
+    #else
+    private let height: CGFloat = 28
+    #endif
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.callout.weight(filled ? .semibold : .regular))
             .foregroundStyle(filled ? Color.white : Color.ink)
             .padding(.horizontal, 14)
-            .frame(minHeight: 28)
+            .frame(minHeight: height)
             .background(
                 RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                     .fill(filled ? tint.opacity(configuration.isPressed ? 0.75 : 1)

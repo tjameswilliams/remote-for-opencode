@@ -1,6 +1,7 @@
 import RemoteKit
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The prompt bar, following the shape Claude and ChatGPT have converged
 /// on: attachments strip, text field, then a control row — add-context and
@@ -25,6 +26,8 @@ struct Composer: View {
     @State private var showingPhotos = false
     @State private var showingFiles = false
     @State private var showingCamera = false
+    /// Something is being dragged over the bar.
+    @State private var dropTargeted = false
 
     private var empty: Bool {
         input.trimmingCharacters(in: .whitespaces).isEmpty
@@ -56,36 +59,14 @@ struct Composer: View {
             .onTapGesture { focused = true }
             .padding(.bottom, 6)
 
-            HStack(spacing: 8) {
-                addMenu
-                // Always present, even before the catalogue arrives:
-                // hiding it made a failed fetch look like a missing
-                // feature, which is exactly how it was first reported.
-                ModelMenu(models: models)
-                if !agents.agents.isEmpty {
-                    AgentMenu(agents: agents)
-                }
-                if mcp.configured {
-                    McpMenu(mcp: mcp)
-                }
-                Spacer(minLength: 4)
-                if !dictation.unavailable {
-                    CircleButton(
-                        systemName: dictation.recording ? "mic.fill" : "mic",
-                        foreground: dictation.recording ? .white : .primary,
-                        background: dictation.recording ? Color.red : Color.primary.opacity(0.08),
-                        action: onDictate
-                    )
-                    .accessibilityLabel(dictation.recording ? "Stop dictation" : "Dictate")
-                }
-                CircleButton(
-                    systemName: running ? "stop.fill" : "arrow.up",
-                    foreground: sendEnabled ? .white : .secondary,
-                    background: sendEnabled ? Color.accentColor : Color.primary.opacity(0.08),
-                    action: onSend
-                )
-                .disabled(!sendEnabled)
-                .accessibilityLabel(running ? "Stop the agent" : "Send")
+            // Spelled out where there is room; agent and tools fold to
+            // icons where there is not (a small phone, the cover screen of
+            // a folding one, a split-screen half). Past that the model
+            // name truncates, which is the last resort because it is the
+            // chip people read most.
+            ViewThatFits(in: .horizontal) {
+                controls(compact: false)
+                controls(compact: true)
             }
         }
         // Room around the text on the top and sides; the bottom stays
@@ -98,9 +79,23 @@ struct Composer: View {
                 .fill(Color.primary.opacity(0.06))
                 .overlay(
                     RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                        .stroke(
+                            dropTargeted ? Color.accentColor : Color.primary.opacity(0.08),
+                            lineWidth: dropTargeted ? 2 : 1
+                        )
                 )
         )
+        // Files and images dragged in from another app, which a phone
+        // with two apps side by side makes an ordinary thing to do.
+        .onDrop(of: [.image, .fileURL, .item], isTargeted: $dropTargeted, perform: accept)
+        // A hardware keyboard's Escape puts the keyboard focus down, the
+        // way it leaves a field anywhere else.
+        .onKeyPress(.escape) {
+            guard focused else { return .ignored }
+            focused = false
+            return .handled
+        }
+        .onChange(of: input) { old, new in liftLargeInsertion(from: old, to: new) }
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
         .animation(.easeInOut(duration: 0.15), value: dictation.recording)
@@ -128,6 +123,98 @@ struct Composer: View {
         }
     }
 
+    private func controls(compact: Bool) -> some View {
+        HStack(spacing: 8) {
+            addMenu
+            // Always present, even before the catalogue arrives:
+            // hiding it made a failed fetch look like a missing
+            // feature, which is exactly how it was first reported.
+            ModelMenu(models: models)
+            if !agents.agents.isEmpty {
+                AgentMenu(agents: agents, compact: compact)
+            }
+            if mcp.configured {
+                McpMenu(mcp: mcp, compact: compact)
+            }
+            Spacer(minLength: 4)
+            if !dictation.unavailable {
+                CircleButton(
+                    systemName: dictation.recording ? "mic.fill" : "mic",
+                    foreground: dictation.recording ? .white : .primary,
+                    background: dictation.recording ? Color.red : Color.primary.opacity(0.08),
+                    action: onDictate
+                )
+                .accessibilityLabel(dictation.recording ? "Stop dictation" : "Dictate")
+            }
+            CircleButton(
+                systemName: running ? "stop.fill" : "arrow.up",
+                foreground: sendEnabled ? .white : .secondary,
+                background: sendEnabled ? Color.accentColor : Color.primary.opacity(0.08),
+                action: onSend
+            )
+            .disabled(!sendEnabled)
+            .accessibilityLabel(running ? "Stop the agent" : "Send")
+            // Return alone still breaks the line, as it does on the
+            // software keyboard. Stop takes Xcode's chord, and not the
+            // send chord: a second Command-Return must never be what
+            // halts a turn.
+            .keyboardShortcut(running
+                ? KeyboardShortcut(".", modifiers: .command)
+                : KeyboardShortcut(.return, modifiers: .command))
+        }
+    }
+
+    /// A large block of text that lands in the field at once (a paste, a
+    /// dropped clipping) is lifted out into an attachment chip: the field
+    /// stays quick, and the text rides with the message like any file.
+    /// Typing never inserts this much at once.
+    private func liftLargeInsertion(from old: String, to new: String) {
+        guard new.count - old.count > PromptAttachments.pasteCharacterLimit else { return }
+        let before = Array(old), after = Array(new)
+        var prefix = 0
+        while prefix < before.count, prefix < after.count, before[prefix] == after[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < before.count - prefix, suffix < after.count - prefix,
+              before[before.count - 1 - suffix] == after[after.count - 1 - suffix] {
+            suffix += 1
+        }
+        let inserted = String(after[prefix ..< after.count - suffix])
+        guard PromptAttachments.isLargePaste(inserted) else { return }
+        attachments.add(pastedText: inserted)
+        input = old
+    }
+
+    private func accept(_ providers: [NSItemProvider]) -> Bool {
+        let tray = attachments
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                let name = (provider.suggestedName ?? "dropped") + ".jpg"
+                _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data else { return }
+                    Task { @MainActor in tray.add(imageData: data, name: name) }
+                }
+            } else {
+                _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.item.identifier) { url, _ in
+                    // The file is only lent for the length of this call;
+                    // keep a copy under its own name until it is staged.
+                    guard let url else { return }
+                    let folder = FileManager.default.temporaryDirectory
+                        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                    let copy = folder.appendingPathComponent(url.lastPathComponent)
+                    do {
+                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        try FileManager.default.copyItem(at: url, to: copy)
+                    } catch { return }
+                    Task { @MainActor in
+                        tray.add(fileAt: copy)
+                        try? FileManager.default.removeItem(at: folder)
+                    }
+                }
+            }
+        }
+        return !providers.isEmpty
+    }
+
     private var addMenu: some View {
         Menu {
             Button {
@@ -146,6 +233,17 @@ struct Composer: View {
                 showingFiles = true
             } label: {
                 Label("Files", systemImage: "folder")
+            }
+            // A text field takes pasted text and nothing else, so a
+            // copied screenshot needs its own way in.
+            Button {
+                if let image = UIPasteboard.general.image {
+                    attachments.add(image: image, name: "pasted.jpg")
+                } else {
+                    attachments.error = "There's no image on the clipboard."
+                }
+            } label: {
+                Label("Paste Image", systemImage: "doc.on.clipboard")
             }
         } label: {
             Image(systemName: "plus")

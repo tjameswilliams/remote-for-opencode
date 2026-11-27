@@ -209,6 +209,7 @@ struct FileScreen: View {
                         ProgressView()
                     } else {
                         Button("Save") { Task { await browser.save() } }
+                            .keyboardShortcut("s", modifiers: .command)
                             .fontWeight(.semibold)
                             .disabled(!browser.dirty)
                     }

@@ -107,6 +107,11 @@ targets:
       path: Phone/Info.plist
       properties:
         CFBundleDisplayName: Remote for OpenCode
+        # Two windows of the app side by side, on a device that has
+        # windows (a folding iPhone's inner screen): two conversations at
+        # once. Each window keeps its own selection.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # Must be set explicitly. Left unset, CFBundleName falls through to
@@ -164,6 +169,129 @@ targets:
         # another full archive-and-upload cycle.
         CURRENT_PROJECT_VERSION: "11"
         TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_ENTITLEMENTS: Phone/Phone.entitlements
+      configs:
+        # A development APNs entitlement in a store build means push fails
+        # silently against the production gateway. See the file's header.
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Phone/Phone.release.entitlements
+  # ---------------------------------------------------------------------
+  # SPIKE. Not for release. Answers one question on a real phone: can the
+  # CloudKit notifications the Mac already sends wake the app often enough
+  # to keep a Live Activity honest? PhoneSpike is the Phone target above,
+  # copied whole, plus the widget extension, two Info.plist keys and one
+  # compilation flag. Same bundle id, so it installs over the real app and
+  # keeps its pairing. Delete both targets, PhoneWidgets/, PhoneSpike/ and
+  # Phone/LiveActivitySpike.swift when the question is answered.
+  # ---------------------------------------------------------------------
+  PhoneWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [PhoneWidgets]
+    info:
+      path: PhoneWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Remote for OpenCode
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.timwilliams.opencodego.ios.widgets
+        MARKETING_VERSION: "1.7"
+        CURRENT_PROJECT_VERSION: "11"
+        TARGETED_DEVICE_FAMILY: "1"
+  PhoneSpike:
+    type: application
+    platform: iOS
+    scheme: {}
+    sources:
+      # The real app's own plist is in that folder; this target has its own.
+      - path: Phone
+        excludes: [Info.plist]
+      - path: Shared
+      - path: PhoneWidgets/AgentActivityAttributes.swift
+    # Required by App Store Connect since 2024: declares which
+    # "required reason" APIs the app touches and that it collects nothing.
+    resources: [Phone/PrivacyInfo.xcprivacy]
+    dependencies:
+      - package: RemoteKit
+      # See the Mac target: VideoPlayer needs AVKit linked.
+      - sdk: AVKit.framework
+      - target: PhoneWidgets
+    # Entitlements are hand-maintained rather than generated: the two
+    # files differ only in aps-environment, and xcodegen's `entitlements:`
+    # would override the per-configuration setting below.
+    info:
+      path: PhoneSpike/Info.plist
+      properties:
+        NSSupportsLiveActivities: true
+        UIBackgroundModes: [remote-notification]
+        CFBundleDisplayName: Remote for OpenCode
+        # Two windows of the app side by side, on a device that has
+        # windows (a folding iPhone's inner screen): two conversations at
+        # once. Each window keeps its own selection.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Must be set explicitly. Left unset, CFBundleName falls through to
+        # $(PRODUCT_NAME), which is the *target* name — "Phone" — and App
+        # Store Connect rejects the upload with error 90129, "the bundle
+        # uses a bundle name or display name that is already taken",
+        # because Phone is one of Apple's own apps. The rejection happens
+        # during processing, after the upload succeeds, so Xcode reports
+        # success and the build simply never appears in TestFlight.
+        #
+        # 13 characters against the 15-character ceiling Apple documents
+        # for this key — "Remote for OpenCode" doesn't fit, and a bare
+        # "Remote" would collide with Apple's own Remote app, which is
+        # exactly the 90129 rejection described above. Users only ever see
+        # CFBundleDisplayName.
+        CFBundleName: Remote for OC
+        # The app's own crypto is the pairing channel — Curve25519/ChaChaPoly
+        # via CryptoKit — plus HTTPS and CloudKit, all OS-provided: exactly
+        # the export-compliance exemption this key claims.
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: >-
+          Remote for OpenCode connects to your Mac on your local network to run your
+          coding agent. Your code never leaves your machines.
+        NSBonjourServices: ["_opencodego._tcp"]
+        NSFaceIDUsageDescription: >-
+          Remote for OpenCode confirms it's you before approving the agent's
+          commands.
+        # Dictating a prompt. Recognition is pinned on-device (see
+        # Dictation.swift) — the audio never leaves the phone.
+        NSMicrophoneUsageDescription: >-
+          Remote for OpenCode uses the microphone so you can dictate prompts to your
+          coding agent.
+        NSSpeechRecognitionUsageDescription: >-
+          Remote for OpenCode transcribes your dictated prompts on this device.
+          Nothing is sent to Apple or anyone else.
+        # Attaching a photo of a screen, a whiteboard, an error. The image
+        # goes to your own Mac and nowhere else. The photo library needs no
+        # entry — the system picker runs out of process.
+        NSCameraUsageDescription: >-
+          Remote for OpenCode uses the camera so you can send your agent a photo —
+          a screenshot, a diagram, an error on another screen.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.timwilliams.opencodego.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        MARKETING_VERSION: "1.7"
+        # Monotonic across version trains. 1 and 2 were lost to the 90129
+        # processing failures, 3 went to review as 1.0 (3), 4 shipped as
+        # 1.1 (4), 5 as 1.2 (5), 6 as 1.3 (6), 7 as 1.4 (7), 8 as 1.5 (8),
+        # 9 as 1.6 (9), 10 went to review as 1.7 (10) and was swapped for
+        # 11 before release; App Store
+        # Connect can hold a build number forever, and colliding costs
+        # another full archive-and-upload cycle.
+        CURRENT_PROJECT_VERSION: "11"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) LIVE_ACTIVITY_SPIKE"
         CODE_SIGN_ENTITLEMENTS: Phone/Phone.entitlements
       configs:
         # A development APNs entitlement in a store build means push fails

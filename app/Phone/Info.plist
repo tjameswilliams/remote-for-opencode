@@ -36,6 +36,11 @@
 	<string>Remote for OpenCode uses the microphone so you can dictate prompts to your coding agent.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Remote for OpenCode transcribes your dictated prompts on this device. Nothing is sent to Apple or anyone else.</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+	</dict>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>

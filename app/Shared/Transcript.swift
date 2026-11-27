@@ -29,6 +29,10 @@ struct Transcript: View {
     /// to open the subagent's own conversation. Nil leaves those cards
     /// inert.
     var project: String?
+    /// Caps the column the conversation reads in, centred, while the
+    /// scroll view itself stays as wide as its container so a drag in the
+    /// margin still scrolls. Nil lets it fill the width.
+    var readingWidth: CGFloat?
 
     private static let indicatorID = "working"
     private static let backgroundID = "background"
@@ -52,12 +56,25 @@ struct Transcript: View {
             })
     }
 
+    /// One identity per row: the part's own id where it has one, so a row
+    /// keeps its state and its place when history lands above it or the
+    /// window reflows; its position otherwise (and for a repeated id,
+    /// which must never reach a ForEach).
+    private var keys: [String] {
+        var seen = Set<String>()
+        return rows.enumerated().map { index, part in
+            if let id = part.id, seen.insert(id).inserted { return id }
+            return "row-\(index)"
+        }
+    }
+
     private var content: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, part in
-                        row(at: index, part: part)
+                    ForEach(Array(zip(keys, rows).enumerated()), id: \.element.0) { index, row in
+                        self.row(at: index, part: row.1)
+                            .id(row.0)
                     }
                     // The agent's own plan, above the diff: what it set
                     // out to do, then what it actually changed.
@@ -110,7 +127,8 @@ struct Transcript: View {
                 }
                 .padding(.horizontal, gutter)
                 .padding(.vertical, betweenParts)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: readingWidth.map { $0 + 2 * gutter } ?? .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
             // Open on the newest turn, not the oldest: the anchor puts
             // the first layout at the bottom and keeps it there while a
@@ -160,7 +178,6 @@ struct Transcript: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .id(index)
         .padding(.top, index == 0 ? 0 : (startsTurn ? betweenTurns : betweenParts))
     }
 
@@ -175,8 +192,8 @@ struct Transcript: View {
                 proxy.scrollTo(Self.indicatorID, anchor: .bottom)
             } else if !backgroundWork.isEmpty {
                 proxy.scrollTo(Self.backgroundID, anchor: .bottom)
-            } else if !rows.isEmpty {
-                proxy.scrollTo(rows.count - 1, anchor: .bottom)
+            } else if let last = keys.last {
+                proxy.scrollTo(last, anchor: .bottom)
             }
         }
     }

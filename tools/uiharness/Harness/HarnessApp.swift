@@ -12,7 +12,8 @@ import SwiftUI
 @main
 struct HarnessApp: App {
     var body: some Scene {
-        WindowGroup { HarnessView() }
+        WindowGroup { HarnessView().modifier(Probe()) }
+            .commands { PhoneCommands() }
     }
 }
 
@@ -30,7 +31,55 @@ struct HarnessView: View {
 
     private var scene: Int { UserDefaults.standard.integer(forKey: "scene") }
 
+    @State private var sheet = true
+
     var body: some View {
+        if scene == 12 {
+            SplitProbe { working }.task { mockAll() }
+        } else if scene == 16 {
+            launcher
+        } else {
+            stack
+        }
+    }
+
+    /// The real launcher against a made-up Mac: list beside conversation
+    /// on a wide window, list then conversation on a narrow one.
+    private var launcher: some View {
+        HomeView.harnessData = (
+            projects: [
+                Project(id: "chat", worktree: "/Users/t/chat", name: "Chat", scratch: true),
+                Project(id: "p1", worktree: "/Users/t/app", name: "app", updated: Date()),
+                Project(id: "p2", worktree: "/Users/t/site", name: "site"),
+            ],
+            sessions: (1 ... 6).map {
+                Session(
+                    id: "ses_\($0)", title: "Fix the token refresh race, part \($0)",
+                    directory: $0 < 5 ? "/Users/t/app" : "/Users/t/site",
+                    updated: Date().addingTimeInterval(Double(-$0) * 600)
+                )
+            },
+            waiting: [
+                WaitingAsk(directory: "/Users/t/app", kind: .permission(PermissionRequest(
+                    id: "p1", permission: "bash",
+                    patterns: ["rm -rf ./build && npm publish --access public"],
+                    always: ["rm *"], risk: "high"
+                ).with(session: "ses_2"))),
+            ]
+        )
+        ChangesView.harnessChanges = WorkingChanges(
+            branch: "fix/token-race",
+            files: [
+                .init(file: "Sources/Auth/TokenStore.swift", patch: Content.patch,
+                      additions: 18, deletions: 6, status: "modified"),
+                .init(file: "Tests/AuthTests/TokenStoreTests.swift", patch: Content.patch,
+                      additions: 42, deletions: 0, status: "added"),
+            ]
+        )
+        return HomeView().environmentObject(PushManager())
+    }
+
+    private var stack: some View {
         NavigationStack {
             content
                 .navigationBarTitleDisplayMode(.inline)
@@ -44,7 +93,11 @@ struct HarnessView: View {
                     }
                 }
         }
-        .task {
+        .task { mockAll() }
+    }
+
+    private func mockAll() {
+        do {
             models.mockForHarness()
             agents.mockForHarness(plan: scene == 4)
             mcp.mockForHarness()
@@ -78,6 +131,24 @@ struct HarnessView: View {
                     .navigationTitle("README.md")
         case 10: FileViewer(content: .init(path: "Sources/Auth/TokenStore.swift", size: 1840, text: Content.swiftFile), line: 14)
                     .navigationTitle("TokenStore.swift")
+        case 13: working.sheet(isPresented: $sheet) {
+                PermissionSheet(request: .init(
+                    id: "p", permission: "bash",
+                    patterns: ["rm -rf ./build && npm publish --access public"],
+                    always: ["rm *"], risk: "high"
+                ), conversation: "ses_parent") { _ in sheet = false }
+            }
+        case 14: long
+        case 15: VStack(spacing: 0) {
+                working
+                PermissionCard(request: .init(
+                    id: "p", permission: "bash",
+                    patterns: ["rm -rf ./build && npm publish --access public"],
+                    always: ["rm *"], risk: "high"
+                ), queued: 1, conversation: "ses_parent") { _ in }
+                .frame(maxWidth: Measure.reading)
+                .padding(.vertical, 8)
+            }
         case 11: FileViewer(content: .init(path: "Sources/Auth/TokenStore.swift", size: 1840, text: Content.swiftFile), draft: $draft)
                     .navigationTitle("TokenStore.swift")
                     .onAppear { draft = Content.swiftFile }
@@ -118,10 +189,32 @@ struct HarnessView: View {
                     input: 31_400, output: 2_800, cacheRead: 9_100,
                     cost: 0.34, contextLimit: 200_000
                 ),
-                project: "/Users/t/app"
+                project: "/Users/t/app",
+                readingWidth: Measure.reading
             )
             .environment(\.openFile, OpenFileAction { _, _ in })
             .environment(\.fileLinks, FileLinks(root: "/Users/t/app", paths: ["Sources/Auth/TokenStore.swift"]))
+            composer
+        }
+    }
+
+    /// A transcript long enough to scroll, for testing what a fold does to
+    /// the reading position and the bottom anchor.
+    private var long: some View {
+        VStack(spacing: 0) {
+            Transcript(
+                rows: (1 ... 40).flatMap { index -> [TurnPart] in
+                    [
+                        .init(type: "user", text: "Question \(index): what does step \(index) change?"),
+                        .init(type: "text", id: "long\(index)", text: "Answer \(index). " + Content.answer),
+                    ]
+                },
+                diffs: [], error: nil, running: UserDefaults.standard.bool(forKey: "running"),
+                activity: "Running the test suite",
+                turnStartedAt: Date(), todos: Content.todos,
+                project: "/Users/t/app",
+                readingWidth: Measure.reading
+            )
             composer
         }
     }
@@ -188,6 +281,7 @@ struct HarnessView: View {
             models: models, agents: agents, mcp: mcp,
             onDictate: {}, onSend: {}
         )
+        .frame(maxWidth: Measure.reading + 32)
     }
 }
 

@@ -25,34 +25,17 @@ targets:
       - package: RemoteKit
     sources:
       - Harness
-      - path: ../../app/Phone/Composer.swift
-      - path: ../../app/Phone/ChangesView.swift
-      - path: ../../app/Phone/PermissionSheet.swift
-      - path: ../../app/Phone/Dictation.swift
-      - path: ../../app/Shared/ComposerMenus.swift
-      - path: ../../app/Shared/WorkingIndicator.swift
-      - path: ../../app/Shared/BrandWordmark.swift
-      - path: ../../app/Shared/DesignTokens.swift
-      - path: ../../app/Shared/AgentStore.swift
-      - path: ../../app/Shared/TodoList.swift
-      - path: ../../app/Shared/Transcript.swift
-      - path: ../../app/Shared/SubagentCard.swift
-      - path: ../../app/Shared/UsageBadge.swift
-      - path: ../../app/Shared/ReasoningBlock.swift
-      - path: ../../app/Shared/PromptAttachments.swift
-      - path: ../../app/Shared/ModelStore.swift
-      - path: ../../app/Shared/McpStore.swift
-      - path: ../../app/Shared/ScheduleStore.swift
-      - path: ../../app/Shared/ScheduleViews.swift
-      - path: ../../app/Shared/McpRegistryStore.swift
-      - path: ../../app/Shared/McpViews.swift
-      - path: ../../app/Shared/FileBrowser.swift
-      - path: ../../app/Shared/FileViewer.swift
-      - path: ../../app/Phone/FilesView.swift
+      # Everything the phone app is, minus its entry point: the harness
+      # has its own. Listing files one by one went stale twice.
+      - path: ../../app/Phone
+        excludes: [PhoneApp.swift, Info.plist, "*.entitlements", "*.xcprivacy", Assets.xcassets]
+      - path: ../../app/Shared
     info:
       path: Harness/Info.plist
       properties:
         UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
         NSMicrophoneUsageDescription: harness
         NSSpeechRecognitionUsageDescription: harness
     settings:

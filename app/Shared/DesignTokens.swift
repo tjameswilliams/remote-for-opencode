@@ -105,6 +105,13 @@ enum Radius {
     static let composer: CGFloat = 26
 }
 
+/// How wide running prose may get. Past this a line is too long to read
+/// comfortably, so on a wide window the conversation sits in a column
+/// this wide instead of stretching edge to edge.
+enum Measure {
+    static let reading: CGFloat = 640
+}
+
 // MARK: - Motion
 
 enum Motion {

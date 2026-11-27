@@ -87,7 +87,12 @@ public enum Attention {
     /// anything to decide: a permission ask gets a category carrying
     /// Allow/Reject actions, everything else gets a plain alert. A single
     /// subscription would put Allow buttons on "the agent finished".
-    public static func ensureSubscription() async {
+    ///
+    /// `wake` also asks iOS to run the app in the background when a record
+    /// arrives, on top of showing the alert. Off unless a caller has a use
+    /// for the wake: it is a different subscription as far as CloudKit is
+    /// concerned, and every phone would re-save it.
+    public static func ensureSubscription(wake: Bool = false) async {
         do {
             // A query subscription on a record type CloudKit has never
             // seen is an error; saving and deleting one creates the schema
@@ -111,6 +116,7 @@ public enum Attention {
             permissionNote.alertBody = "Your coding agent is waiting for approval."
             permissionNote.soundName = "default"
             permissionNote.category = permissionCategory
+            permissionNote.shouldSendContentAvailable = wake
             permission.notificationInfo = permissionNote
 
             let other = CKQuerySubscription(
@@ -123,6 +129,7 @@ public enum Attention {
             otherNote.alertBody = "Your coding agent needs attention."
             otherNote.soundName = "default"
             otherNote.category = plainCategory
+            otherNote.shouldSendContentAvailable = wake
             other.notificationInfo = otherNote
 
             _ = try await db.modifySubscriptions(
@@ -132,6 +139,23 @@ public enum Attention {
         } catch {
             logger.error("attention subscribe failed: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// What a push is about, read without consuming it. For a background
+    /// wake that arrives ahead of the tap: `resolve` deletes the record,
+    /// and a tap that came afterwards would find nothing.
+    public static func peek(userInfo: [AnyHashable: Any]) async -> Info? {
+        guard let note = CKNotification(fromRemoteNotificationDictionary: userInfo)
+            as? CKQueryNotification,
+            let recordID = note.recordID,
+            let record = try? await db.record(for: recordID)
+        else { return nil }
+        return Info(
+            kind: record["kind"] as? String ?? "permission",
+            sessionID: record["sessionID"] as? String,
+            directory: record["directory"] as? String,
+            permissionID: (record["permissionID"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        )
     }
 
     /// The tap handler's follow-up: resolve a push's record ID into what

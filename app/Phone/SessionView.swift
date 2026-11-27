@@ -11,8 +11,14 @@ struct SessionView: View {
     let title: String
 
     @StateObject private var turn: TurnController
-    @State private var input = ""
+    /// Where this conversation's unsent draft is kept, so it outlives
+    /// this view.
+    private let draftKey: String
+    @State private var input: String
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.workspaceLayout) private var layout
+    /// The pane beside the conversation, on a window wide enough for one.
+    @EnvironmentObject private var inspector: WorkspaceInspector
     @StateObject private var dictation = Dictation()
     @ObservedObject private var models = ModelStore.shared
     @ObservedObject private var commands = CommandStore.shared
@@ -27,7 +33,7 @@ struct SessionView: View {
     /// The project's files: the Files sheet's tree, and the index that
     /// turns file names in the agent's replies into links.
     @StateObject private var fileBrowser: FileBrowser
-    @StateObject private var attachments = PromptAttachments()
+    @StateObject private var attachments: PromptAttachments
     /// What was typed before dictation started, so speech appends to it
     /// rather than eating it.
     @State private var typedBeforeDictation = ""
@@ -38,6 +44,10 @@ struct SessionView: View {
 
     init(project: String, session: String?, title: String) {
         self.title = title
+        let key = DraftStore.key(project: project, session: session)
+        draftKey = key
+        _input = State(initialValue: DraftStore.shared.text(for: key))
+        _attachments = StateObject(wrappedValue: DraftStore.shared.attachments(for: key))
         _turn = StateObject(wrappedValue: TurnController(project: project, session: session))
         _mcp = StateObject(wrappedValue: McpStore(project: project, session: session))
         _fileBrowser = StateObject(wrappedValue: FileBrowser(
@@ -51,6 +61,32 @@ struct SessionView: View {
         return commands.matching(query)
     }
 
+    /// On a wide window the agent's asks sit in the conversation, above
+    /// the prompt bar, the way the Mac shows them: a sheet there would
+    /// cover the plan and the changes the answer depends on. A narrow one
+    /// keeps the sheet, where it is the whole screen's business anyway.
+    private var asksInline: Bool { layout.wide }
+
+    @ViewBuilder
+    private var approvals: some View {
+        if let permission = turn.permission {
+            PermissionCard(request: permission, queued: turn.queuedPermissions, conversation: turn.session) { answer in
+                turn.answer(permission, with: answer)
+            }
+            .frame(maxWidth: Measure.reading)
+            .padding(.vertical, 8)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+        if let question = turn.question {
+            QuestionCard(request: question, conversation: turn.session) { answers in
+                turn.answer(question, answers: answers)
+            }
+            .frame(maxWidth: Measure.reading)
+            .padding(.vertical, 8)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Transcript(
@@ -59,8 +95,10 @@ struct SessionView: View {
                 turnStartedAt: turn.turnStartedAt,
                 todos: turn.todos, backgroundWork: turn.backgroundWork, usage: turn.usage,
                 loading: turn.loading,
-                project: turn.project
+                project: turn.project,
+                readingWidth: Measure.reading
             )
+            if asksInline { approvals }
             if let matches = paletteMatches {
                 CommandPalette(commands: matches) { command in
                     // Leave a trailing space when the command wants
@@ -82,43 +120,92 @@ struct SessionView: View {
                 },
                 onSend: { turn.running ? turn.abort() : send() }
             )
+            // The same column as the conversation above it. The bar's own
+            // margin is 6pt tighter than the transcript's gutter, so its
+            // edge sits just outside the text, as it does on a phone.
+            .frame(maxWidth: Measure.reading + 32)
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                // Icon and title both: a bar that runs down the side of
+                // the screen only takes items that have the pair.
                 Button { files = FilesTarget(file: nil, line: nil) } label: {
-                    Image(systemName: "folder")
+                    Label("Files", systemImage: "folder")
                 }
                 .accessibilityLabel("Browse files")
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { showingChanges = true } label: {
-                    Image(systemName: "arrow.triangle.branch")
+                Button {
+                    if layout.wide { toggle(.changes) } else { showingChanges = true }
+                } label: {
+                    Label("Changes", systemImage: "arrow.triangle.branch")
                 }
                 .accessibilityLabel("Review changes")
             }
         }
         .environment(\.openFile, OpenFileAction { path, line in files = FilesTarget(file: path, line: line) })
         .environment(\.fileLinks, fileBrowser.links)
+        .focusedSceneValue(\.conversationActions, ConversationActions(
+            changes: { if layout.wide { toggle(.changes) } else { showingChanges.toggle() } },
+            // The plan has no sheet of its own: on a narrow window it is
+            // already at the foot of the conversation.
+            plan: { if layout.wide { toggle(.plan) } },
+            files: { files = files == nil ? FilesTarget(file: nil, line: nil) : nil },
+            allowOnce: {
+                if let permission = turn.permission {
+                    turn.answer(permission, with: PermissionAnswer(reply: "once"))
+                }
+            },
+            reject: {
+                if let permission = turn.permission {
+                    turn.answer(permission, with: PermissionAnswer(reply: "reject"))
+                }
+            },
+            waiting: turn.permission != nil
+        ))
         .sheet(isPresented: $showingChanges) {
             ChangesView(project: turn.project)
+        }
+        // One surface at a time, and the same one across a resize: a
+        // sheet that is open when the window widens becomes the pane, and
+        // the pane becomes its sheet when the window narrows.
+        .onChange(of: layout.wide) {
+            if layout.wide {
+                if showingChanges {
+                    showingChanges = false
+                    show(.changes)
+                }
+            } else if inspector.open {
+                inspector.open = false
+                if inspector.tab == .changes { showingChanges = true }
+            }
         }
         .sheet(item: $files) { target in
             FilesView(browser: fileBrowser, file: target.file, line: target.line)
         }
-        .sheet(item: onTop ? $turn.permission : .constant(nil)) { request in
+        .sheet(item: onTop && !asksInline ? $turn.permission : .constant(nil)) { request in
             PermissionSheet(request: request, queued: turn.queuedPermissions, conversation: turn.session) { answer in
                 turn.answer(request, with: answer)
             }
         }
-        .sheet(item: onTop ? $turn.question : .constant(nil)) { request in
+        .sheet(item: onTop && !asksInline ? $turn.question : .constant(nil)) { request in
             QuestionSheet(request: request, conversation: turn.session) { answers in
                 turn.answer(request, answers: answers)
             }
         }
-        .onAppear { onTop = true }
-        .onDisappear { onTop = false }
+        .onAppear {
+            onTop = true
+            DraftStore.shared.keep(attachments, for: draftKey)
+            inspector.attach(turn: turn)
+        }
+        .onDisappear {
+            onTop = false
+            inspector.detach(turn)
+            DraftStore.shared.settle(draftKey)
+        }
+        .onChange(of: input) { DraftStore.shared.set(input, for: draftKey) }
         .onChange(of: attachments.error) {
             if let message = attachments.error { turn.error = message }
         }
@@ -141,6 +228,8 @@ struct SessionView: View {
             if !turn.running { Task { await fileBrowser.reloadIndex() } }
         }
         .animation(.easeOut(duration: 0.15), value: paletteMatches?.count)
+        .animation(.easeOut(duration: 0.2), value: turn.permission?.id)
+        .animation(.easeOut(duration: 0.2), value: turn.question?.id)
         .onChange(of: scenePhase) {
             turn.active = scenePhase == .active
             // Back on screen with a turn unfinished: the socket is dead
@@ -163,6 +252,23 @@ struct SessionView: View {
         }
         .onChange(of: dictation.error) {
             if let message = dictation.error { turn.error = message }
+        }
+    }
+
+    private func show(_ tab: SessionInspectorTab) {
+        inspector.tab = tab
+        guard !inspector.open else { return }
+        layout.hideList()
+        inspector.open = true
+    }
+
+    /// The toolbar's buttons: a second tap on the pane that is showing
+    /// puts it away.
+    private func toggle(_ tab: SessionInspectorTab) {
+        if inspector.open, inspector.tab == tab {
+            inspector.open = false
+        } else {
+            show(tab)
         }
     }
 

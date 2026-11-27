@@ -17,6 +17,13 @@ struct HomeView: View {
     /// A project can hold hundreds; they arrive newest first, a page at a time.
     @State private var shown: [String: Int] = [:]
     @State private var error: String?
+    /// Asks the agent is blocked on right now, across the projects worked
+    /// in most recently. Answerable from the list, without opening the
+    /// conversation each one belongs to.
+    @State private var waiting: [WaitingAsk] = []
+    #if LIVE_ACTIVITY_SPIKE
+    @State private var showingSpike = false
+    #endif
     @State private var loading = false
     /// Nil = unknown/checking, true = a path to the Mac exists right now.
     @State private var reachable: Bool?
@@ -42,50 +49,162 @@ struct HomeView: View {
     /// Bound so screens without a link of their own (the schedules page
     /// opening a run's output) can still push.
     @State private var path = NavigationPath()
+    /// What the detail side shows. One selection serves both shapes of
+    /// this screen: beside the list on a wide window, pushed over it on a
+    /// narrow one. The system moves between the two without rebuilding
+    /// the conversation, so a draft or a running turn survives a phone
+    /// being folded or a window being resized.
+    @State private var selection: Destination?
+    /// The list stays beside the conversation wherever there is room;
+    /// left to itself the system hides it behind a button.
+    @State private var columns: NavigationSplitViewVisibility = .all
+    /// The pane on the far side of the conversation (changes and plan),
+    /// which the showing conversation opens and fills.
+    @StateObject private var inspector = WorkspaceInspector()
     @Environment(\.scenePhase) private var scenePhase
+    /// Read out here, above the split view: inside it, the list's own
+    /// column always reports compact.
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        NavigationStack(path: $path) {
-            List {
+        NavigationSplitView(columnVisibility: $columns) {
+            sidebar
+        } detail: {
+            NavigationStack(path: $path) {
+                detail
+                    // ScheduleListView pushes Session values directly; they
+                    // land in the same session screen as the launcher's rows.
+                    .navigationDestination(for: Session.self) { session in
+                        SessionView(
+                            project: session.directory ?? "", session: session.id,
+                            title: session.title ?? "Session"
+                        )
+                    }
+                    // A subagent card in any conversation opens the
+                    // subagent's own, stacked on the one that started it so
+                    // Back returns there.
+                    .navigationDestination(for: SubagentRoute.self) { route in
+                        SubagentSessionView(route: route)
+                    }
+            }
+            // Hung on the stack, not on the conversation inside it, so
+            // the conversation's title and toolbar still reach the bar.
+            .inspector(isPresented: $inspector.open) {
+                if let turn = inspector.turn {
+                    SessionInspector(turn: turn, tab: $inspector.tab)
+                    // Wider than the system's 280: a diff needs the columns.
+                    .inspectorColumnWidth(min: 320, ideal: 400, max: 480)
+                }
+            }
+        }
+        .environmentObject(inspector)
+        .environment(\.workspaceLayout, WorkspaceLayout(
+            wide: sizeClass == .regular,
+            hideList: { columns = .detailOnly }
+        ))
+        .focusedSceneValue(\.launcherActions, LauncherActions(
+            newChat: {
+                if let chat = projects.first(where: { $0.scratch == true }) {
+                    selection = .project(chat)
+                }
+            },
+            refresh: { Task { await load() } },
+            previousSession: { step(-1) },
+            nextSession: { step(1) }
+        ))
+        // Whatever was pushed on top belonged to the previous selection.
+        .onChange(of: selection) { path = NavigationPath() }
+        // Opening out from a narrow window with a conversation showing,
+        // the system leaves the list hidden. The point of the extra
+        // width is to have both.
+        .onChange(of: sizeClass) {
+            if sizeClass == .regular { columns = .all }
+        }
+    }
+
+    /// Moves the selection through the conversations the list is showing,
+    /// in the order it shows them. From nothing selected, either direction
+    /// lands on the first.
+    private func step(_ offset: Int) {
+        let visible = groups.filter(isExpanded).flatMap { $0.sessions.prefix(visibleCount($0)) }
+        guard !visible.isEmpty else { return }
+        guard case let .session(current) = selection,
+              let index = visible.firstIndex(where: { $0.id == current.id })
+        else {
+            selection = .session(visible[0])
+            return
+        }
+        let next = index + offset
+        if visible.indices.contains(next) { selection = .session(visible[next]) }
+    }
+
+    /// The selected destination, keyed by what it is so choosing another
+    /// conversation builds a fresh screen instead of re-pointing this one.
+    @ViewBuilder
+    private var detail: some View {
+        switch selection {
+        case let .session(session):
+            SessionView(
+                project: session.directory ?? "", session: session.id,
+                title: session.title ?? "Session"
+            )
+            .id(selection)
+        case let .project(project):
+            // A fresh chat is titled for what it is, not for the
+            // folder that quietly holds it.
+            SessionView(
+                project: project.worktree, session: nil,
+                title: project.scratch == true ? "New Chat" : project.displayName
+            )
+            .id(selection)
+        case .schedules:
+            ScheduleListView(
+                store: schedules, models: ModelStore.shared, projects: projects
+            ) { session in
+                path.append(session)
+            }
+        case .mcpServers:
+            McpServersView(store: mcpServers)
+        case nil:
+            // Only ever seen on a wide window: a narrow one shows the
+            // list until something is chosen.
+            VStack(spacing: 12) {
+                BrandWordmark(height: 15, color: .inkFaint)
+                Text("Choose a conversation, or start a new one.")
+                    .foregroundStyle(Color.inkMuted)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.canvas)
+        }
+    }
+
+    private var sidebar: some View {
+            List(selection: $selection) {
                 if let error {
                     Section {
                         Label(error, systemImage: "wifi.exclamationmark")
                             .foregroundStyle(Color.inkMuted)
                     }
                 }
+                needsYouSection
                 chatSection
                 toolsSection
                 groupSection
             }
+            // The grouped look this list has always had; a split view's
+            // column would otherwise restyle it as a sidebar.
+            .listStyle(.insetGrouped)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    // 15 rather than 13: five rows of whole-point cells.
-                    BrandWordmark(height: 15, color: .ink)
-                }
-                // A phone's bar has room for the wordmark and the status
-                // dot, not for two more buttons: there they are rows in the
-                // list instead (see toolsSection).
-                if sizeClass != .compact {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        NavigationLink(value: Destination.schedules) {
-                            Image(systemName: "clock.badge")
-                                .accessibilityLabel("Scheduled tasks")
-                        }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        NavigationLink(value: Destination.mcpServers) {
-                            Image(systemName: "wrench.and.screwdriver")
-                                .accessibilityLabel("MCP servers")
-                        }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { confirmingRestart = true } label: {
-                            Image(systemName: "arrow.clockwise.circle")
-                                .accessibilityLabel("Restart OpenCode")
-                        }
-                        .disabled(restarting)
+                // Beside a conversation the list is a 320pt column whose
+                // bar also holds the button that hides it: no room for the
+                // wordmark, which the system would fold into a "more"
+                // menu along with the status dot. It shows on the empty
+                // conversation side instead.
+                if sizeClass != .regular {
+                    ToolbarItem(placement: .principal) {
+                        // 15 rather than 13: five rows of whole-point cells.
+                        BrandWordmark(height: 15, color: .ink)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -100,43 +219,6 @@ struct HomeView: View {
                                 : reachable == false ? "Mac unreachable" : "Checking"
                         )
                 }
-            }
-            .navigationDestination(for: Destination.self) { destination in
-                switch destination {
-                case let .session(session):
-                    SessionView(
-                        project: session.directory ?? "", session: session.id,
-                        title: session.title ?? "Session"
-                    )
-                case let .project(project):
-                    // A fresh chat is titled for what it is, not for the
-                    // folder that quietly holds it.
-                    SessionView(
-                        project: project.worktree, session: nil,
-                        title: project.scratch == true ? "New Chat" : project.displayName
-                    )
-                case .schedules:
-                    ScheduleListView(
-                        store: schedules, models: ModelStore.shared, projects: projects
-                    ) { session in
-                        path.append(session)
-                    }
-                case .mcpServers:
-                    McpServersView(store: mcpServers)
-                }
-            }
-            // ScheduleListView pushes Session values directly; they land
-            // in the same session screen as the launcher's rows.
-            .navigationDestination(for: Session.self) { session in
-                SessionView(
-                    project: session.directory ?? "", session: session.id,
-                    title: session.title ?? "Session"
-                )
-            }
-            // A subagent card in any conversation opens the subagent's own,
-            // stacked on the one that started it so Back returns there.
-            .navigationDestination(for: SubagentRoute.self) { route in
-                SubagentSessionView(route: route)
             }
             .overlay {
                 if loading, sessions.isEmpty, projects.isEmpty {
@@ -190,17 +272,45 @@ struct HomeView: View {
             } message: {
                 Text("The full path of the folder, as your Mac sees it. It becomes a project you can start sessions in.")
             }
-        }
     }
 
+    /// Equal by what it points at, not by every field: a session that was
+    /// renamed or touched since it was selected is still the selection.
     private enum Destination: Hashable {
         case session(Session)
         case project(Project)
         case schedules
         case mcpServers
+
+        private var key: String {
+            switch self {
+            case let .session(session): "session:\(session.id)"
+            case let .project(project): "project:\(project.id)"
+            case .schedules: "schedules"
+            case .mcpServers: "mcp"
+            }
+        }
+
+        static func == (lhs: Destination, rhs: Destination) -> Bool { lhs.key == rhs.key }
+        func hash(into hasher: inout Hasher) { hasher.combine(key) }
     }
 
+    #if DEBUG
+    /// Stands in for the Mac in tools/uiharness, which has none to ask.
+    /// Debug-only so a shipped build cannot reach it.
+    static var harnessData: (projects: [Project], sessions: [Session], waiting: [WaitingAsk])?
+    #endif
+
     private func load() async {
+        #if DEBUG
+        if let mock = Self.harnessData {
+            projects = mock.projects
+            sessions = mock.sessions
+            waiting = mock.waiting
+            reachable = true
+            return
+        }
+        #endif
         loading = true
         defer { loading = false }
         error = nil
@@ -216,6 +326,117 @@ struct HomeView: View {
             default: break
             }
         }
+        await loadWaiting()
+    }
+
+    /// How many projects are asked what they are blocked on. The Mac
+    /// answers per project, so this is a round trip each; the freshest few
+    /// are where an agent is plausibly still running.
+    private static let waitingProjects = 6
+
+    /// Failures here stay quiet: this is a convenience on top of the
+    /// lists, and the lists have already said whether the Mac is in reach.
+    private func loadWaiting() async {
+        var seen = Set<String>()
+        let directories = sessions
+            .sorted { ($0.updated ?? .distantPast) > ($1.updated ?? .distantPast) }
+            .compactMap(\.directory)
+            .filter { seen.insert($0).inserted }
+            .prefix(Self.waitingProjects)
+        let found = await withTaskGroup(of: [WaitingAsk].self) { group in
+            for directory in directories {
+                group.addTask {
+                    var request = Wire.Request(kind: "pending")
+                    request.project = directory
+                    var asks: [WaitingAsk] = []
+                    for await event in CompanionLink().run(request) where event.kind == "pending" {
+                        asks += (event.permissions ?? []).map { WaitingAsk(directory: directory, kind: .permission($0)) }
+                        asks += (event.questions ?? []).map { WaitingAsk(directory: directory, kind: .question($0)) }
+                    }
+                    return asks
+                }
+            }
+            var all: [WaitingAsk] = []
+            for await asks in group { all += asks }
+            return all
+        }
+        waiting = found.sorted { $0.id < $1.id }
+    }
+
+    /// Same gate as the conversation's own sheet: the device confirms it
+    /// is you before granting, never before declining.
+    private func answer(_ ask: WaitingAsk, _ request: PermissionRequest, _ reply: String) {
+        Task {
+            if reply != "reject", await !Approver.confirm() { return }
+            waiting.removeAll { $0.id == ask.id }
+            var wire = Wire.Request(kind: "permission")
+            wire.permissionID = request.id
+            wire.project = ask.directory
+            wire.reply = reply
+            for await event in CompanionLink().run(wire) where event.kind == "failed" {
+                error = event.text
+                // Nothing was decided; put it back to be answered again.
+                await loadWaiting()
+            }
+        }
+    }
+
+    /// What is blocked on the user, first: the reason most visits to this
+    /// screen happen at all. A permission can be answered here, where the
+    /// command is in view; a question opens its conversation, because its
+    /// answer is a form.
+    @ViewBuilder
+    private var needsYouSection: some View {
+        if search.isEmpty, !waiting.isEmpty {
+            Section("Needs You") {
+                ForEach(waiting) { ask in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button { open(ask) } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(title(of: ask))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Color.ink)
+                                    .lineLimit(1)
+                                Text(ask.summary)
+                                    .font(.footnote.monospaced())
+                                    .foregroundStyle(Color.inkMuted)
+                                    .lineLimit(3)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if case let .permission(request) = ask.kind {
+                            HStack(spacing: 8) {
+                                Button("Reject", role: .destructive) { answer(ask, request, "reject") }
+                                Spacer()
+                                Button("Allow Once") { answer(ask, request, "once") }
+                                    .buttonStyle(.borderedProminent)
+                                    // The approval sheet's colour, so the
+                                    // same verb looks the same everywhere.
+                                    .tint(Color.clay)
+                            }
+                            // Bordered, so each is its own tap target in
+                            // a row that is otherwise one.
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    private func session(of ask: WaitingAsk) -> Session? {
+        ask.sessionID.flatMap { id in sessions.first { $0.id == id } }
+    }
+
+    private func title(of ask: WaitingAsk) -> String {
+        session(of: ask)?.title ?? (ask.directory as NSString).lastPathComponent
+    }
+
+    private func open(_ ask: WaitingAsk) {
+        if let session = session(of: ask) { selection = .session(session) }
     }
 
     /// The Mac answers as soon as the old server is told to stop; the new
@@ -265,11 +486,12 @@ struct HomeView: View {
         }
     }
 
-    /// The toolbar's two destinations, as rows, where the bar is too
-    /// narrow to hold them beside the wordmark.
+    /// Rows rather than toolbar buttons: the bar above this list is a
+    /// phone's width at most (it is the list's own column on a wide
+    /// window), with room for the wordmark and the status dot.
     @ViewBuilder
     private var toolsSection: some View {
-        if search.isEmpty, sizeClass == .compact {
+        if search.isEmpty {
             Section {
                 NavigationLink(value: Destination.schedules) {
                     Label("Scheduled Tasks", systemImage: "clock.badge")
@@ -287,6 +509,13 @@ struct HomeView: View {
                     .foregroundStyle(restarting ? Color.inkMuted : Color.ink)
                 }
                 .disabled(restarting)
+                #if LIVE_ACTIVITY_SPIKE
+                Button { showingSpike = true } label: {
+                    Label("Live Activity Spike", systemImage: "waveform.path.ecg")
+                        .foregroundStyle(Color.ink)
+                }
+                .sheet(isPresented: $showingSpike) { SpikeView() }
+                #endif
             }
         }
     }
@@ -461,6 +690,8 @@ struct HomeView: View {
     private func delete(_ session: Session) {
         let index = sessions.firstIndex(of: session)
         sessions.removeAll { $0.id == session.id }
+        // Its conversation should not stay open beside a list it left.
+        if selection == .session(session) { selection = nil }
         var request = Wire.Request(kind: "session.delete")
         request.session = session.id
         request.project = session.directory
@@ -493,6 +724,9 @@ struct HomeView: View {
     /// Sessions alone — what a search re-runs without disturbing the
     /// project list or the presence probe.
     private func loadSessions() async {
+        #if DEBUG
+        if Self.harnessData != nil { return }
+        #endif
         var request = Wire.Request(kind: "sessions")
         request.search = search.isEmpty ? nil : search
         for await event in CompanionLink().run(request) {
@@ -509,5 +743,41 @@ private extension Result {
     var isSuccess: Bool {
         if case .success = self { return true }
         return false
+    }
+}
+
+/// One thing an agent is blocked on, and the project it is blocked in.
+struct WaitingAsk: Identifiable, Sendable {
+    enum Kind: Sendable {
+        case permission(PermissionRequest)
+        case question(QuestionRequest)
+    }
+
+    let directory: String
+    let kind: Kind
+
+    var id: String {
+        switch kind {
+        case let .permission(request): "permission:\(request.id)"
+        case let .question(request): "question:\(request.id)"
+        }
+    }
+
+    var sessionID: String? {
+        switch kind {
+        case let .permission(request): request.sessionID
+        case let .question(request): request.sessionID
+        }
+    }
+
+    /// The command or the question, as the line under the title.
+    var summary: String {
+        switch kind {
+        case let .permission(request):
+            let patterns = (request.patterns ?? []).joined(separator: "\n")
+            return patterns.isEmpty ? (request.permission ?? "Permission") : patterns
+        case let .question(request):
+            return request.questions.first?.question ?? "The agent has a question."
+        }
     }
 }

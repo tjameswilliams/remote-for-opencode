@@ -92,7 +92,20 @@ struct ChangesView: View {
         .textCase(nil)
     }
 
+    #if DEBUG
+    /// Stands in for the Mac in tools/uiharness, which has none to ask.
+    /// Debug-only so a shipped build cannot reach it.
+    static var harnessChanges: WorkingChanges?
+    #endif
+
     private func load() async {
+        #if DEBUG
+        if let mock = Self.harnessChanges {
+            changes = mock
+            loading = false
+            return
+        }
+        #endif
         loading = true
         defer { loading = false }
         error = nil
@@ -109,7 +122,7 @@ struct ChangesView: View {
     }
 }
 
-private struct FileRow: View {
+struct FileRow: View {
     let diff: FileDiff
 
     var body: some View {
@@ -146,14 +159,55 @@ private struct FileRow: View {
     }
 }
 
-/// One file's patch, coloured by line. Unified always — split needs about
-/// 120 columns and a phone has roughly 42.
+/// One file's patch, coloured by line. Unified here, because split needs
+/// about 120 columns and a phone has roughly 42; lines run off the side
+/// and scroll, or wrap, as the reader prefers.
 struct PatchView: View {
     let diff: FileDiff
     /// Set where the whole file can be opened from here.
     var browser: FileBrowser?
 
+    /// Remembered across files and launches: it is a reading habit, not
+    /// a property of one diff.
+    @AppStorage("diff.wrapLines") private var wrap = false
+
+    private var name: String {
+        diff.file.split(separator: "/").last.map(String.init) ?? diff.file
+    }
+
     var body: some View {
+        Group {
+            if wrap {
+                // Wrapped, with line numbers. Too narrow here to split.
+                SplitDiff(diff: diff, forceUnified: true)
+            } else {
+                scrolling
+            }
+        }
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { wrap.toggle() } label: {
+                    Label(
+                        wrap ? "Scroll Lines" : "Wrap Lines",
+                        systemImage: wrap ? "arrow.left.and.right" : "text.alignleft"
+                    )
+                }
+            }
+            if let browser, diff.status != "deleted" {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        FileScreen(browser: browser, path: diff.file)
+                    } label: {
+                        Label("Open File", systemImage: "doc.text")
+                    }
+                }
+            }
+        }
+    }
+
+    private var scrolling: some View {
         ScrollView([.vertical, .horizontal]) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
@@ -173,20 +227,6 @@ struct PatchView: View {
             .frame(maxHeight: .infinity, alignment: .topLeading)
         }
         .background(Color.canvas)
-        .navigationTitle(diff.file.split(separator: "/").last.map(String.init) ?? diff.file)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if let browser, diff.status != "deleted" {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        FileScreen(browser: browser, path: diff.file)
-                    } label: {
-                        Image(systemName: "doc.text")
-                    }
-                    .accessibilityLabel("Open file")
-                }
-            }
-        }
     }
 
     private var lines: [String] {

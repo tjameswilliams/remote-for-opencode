@@ -56,7 +56,11 @@ final class PushManager: NSObject, UIApplicationDelegate, UNUserNotificationCent
             )) ?? false
             guard granted else { return }
             await MainActor.run { UIApplication.shared.registerForRemoteNotifications() }
+            #if LIVE_ACTIVITY_SPIKE
+            await Attention.ensureSubscription(wake: true)
+            #else
             await Attention.ensureSubscription()
+            #endif
         }
     }
 
@@ -66,7 +70,12 @@ final class PushManager: NSObject, UIApplicationDelegate, UNUserNotificationCent
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+        #if LIVE_ACTIVITY_SPIKE
+        // Counted, so the log can say how many notifications arrived
+        // against how many of them woke the app.
+        SpikeLog.write("notification shown while app in front")
+        #endif
+        return [.banner, .sound]
     }
 
     /// The tap: resolve the record the push named, then hand the result to
@@ -77,6 +86,9 @@ final class PushManager: NSObject, UIApplicationDelegate, UNUserNotificationCent
         didReceive response: UNNotificationResponse
     ) async {
         let userInfo = response.notification.request.content.userInfo
+        #if LIVE_ACTIVITY_SPIKE
+        SpikeLog.write("notification tapped: \(response.actionIdentifier)")
+        #endif
         guard let info = await Attention.resolve(userInfo: userInfo) else { return }
 
         // A button on the notification answers in place. Opening the app to

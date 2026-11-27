@@ -11,6 +11,7 @@ struct PhoneApp: App {
             RootView()
                 .environmentObject(push)
         }
+        .commands { PhoneCommands() }
         .onChange(of: scenePhase) {
             // iOS suspended our socket while we were away, and the NAT
             // mapping behind the remembered punch endpoint has probably
@@ -29,11 +30,23 @@ struct RootView: View {
 
     var body: some View {
         Group {
+            #if LIVE_ACTIVITY_SPIKE
+            if UserDefaults.standard.bool(forKey: "spike") {
+                // `-spike YES` at launch: the panel alone, for a simulator
+                // that has no Mac to pair with.
+                SpikeView()
+            } else if paired {
+                HomeView()
+            } else {
+                PairingGate()
+            }
+            #else
             if paired {
                 HomeView()
             } else {
                 PairingGate()
             }
+            #endif
         }
         .onReceive(NotificationCenter.default.publisher(for: PairingStore.changed)) { _ in
             paired = PairingStore.load() != nil
