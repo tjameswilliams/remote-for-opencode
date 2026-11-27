@@ -30,6 +30,10 @@ targets:
     dependencies:
       - package: RemoteKit
       - package: Sparkle
+      # SwiftUI's VideoPlayer lives in an overlay that names AVKit's
+      # player view without linking AVKit; unlinked, the file viewer
+      # crashes the first time it draws a video.
+      - sdk: AVKit.framework
     entitlements:
       path: MacCompanion/MacCompanion.entitlements
       properties:
@@ -94,6 +98,8 @@ targets:
     resources: [Phone/PrivacyInfo.xcprivacy]
     dependencies:
       - package: RemoteKit
+      # See the Mac target: VideoPlayer needs AVKit linked.
+      - sdk: AVKit.framework
     # Entitlements are hand-maintained rather than generated: the two
     # files differ only in aps-environment, and xcodegen's `entitlements:`
     # would override the per-configuration setting below.

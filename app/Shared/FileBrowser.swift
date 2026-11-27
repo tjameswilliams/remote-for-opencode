@@ -167,7 +167,9 @@ final class FileBrowser: ObservableObject {
 
     private func loadContent(_ path: String) {
         contentTask?.cancel()
-        content = nil
+        // Re-reading the open file (a refresh) keeps it on screen until the
+        // new bytes land, so a playing clip only restarts if it changed.
+        if content?.path != path { content = nil }
         contentError = nil
         loadingContent = true
         contentTask = Task {
@@ -318,6 +320,8 @@ final class FileBrowser: ObservableObject {
     static func icon(forFile name: String) -> String {
         let ext = (name as NSString).pathExtension.lowercased()
         if FileKind.imageExtensions.contains(ext) { return "photo" }
+        if FileKind.audioExtensions.contains(ext) { return "waveform" }
+        if FileKind.videoExtensions.contains(ext) { return "film" }
         switch ext {
         case "pdf": return "doc.richtext"
         case "md", "markdown", "mdx", "txt", "rtf": return "doc.text"

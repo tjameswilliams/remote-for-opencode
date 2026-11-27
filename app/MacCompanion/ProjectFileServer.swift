@@ -31,8 +31,8 @@ enum ProjectFileServer {
 
     /// Text past this arrives as its head, marked truncated.
     static let textLimit = 2 << 20
-    /// Images and PDFs past this aren't sent at all.
-    static let bytesLimit = 25 << 20
+    /// Media past this isn't sent at all.
+    static let bytesLimit = FileKind.bytesLimit
     /// Quick open stops counting here; a monorepo with more is rare, and
     /// the index is one frame.
     static let indexLimit = 60_000

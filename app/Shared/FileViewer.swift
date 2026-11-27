@@ -4,8 +4,8 @@ import SwiftUI
 import WebKit
 
 /// One opened project file, drawn the way its kind reads best: code
-/// highlighted with line numbers, markdown rendered, images and PDFs
-/// native, HTML and SVG in an offline web view. `showSource` flips the
+/// highlighted with line numbers, markdown rendered, images, PDFs, audio
+/// and video native, HTML and SVG in an offline web view. `showSource` flips the
 /// rendered kinds to their text; `draft` (set while editing) turns the
 /// source into an editor over that text.
 struct FileViewer: View {
@@ -35,6 +35,8 @@ struct FileViewer: View {
                 ImageFileView(data: content.data ?? Data())
             case .pdf:
                 PDFFileView(data: content.data ?? Data())
+            case .audio, .video:
+                MediaFileView(data: content.data ?? Data(), path: content.path, video: content.kind == .video)
             case .markdown where !showSource:
                 ScrollView {
                     MarkdownText(text: content.text ?? "")
@@ -700,14 +702,22 @@ private struct BinaryFileView: View {
             Image(systemName: "doc")
                 .font(.title)
                 .foregroundStyle(Color.inkFaint)
-            Text(content.data == nil && FileKind.sendsBytes(path: content.path)
-                ? "Too large to preview (\(FileBrowser.size(content.size)))."
-                : "A binary file (\(FileBrowser.size(content.size))) with no preview.")
+            Text(message)
                 .font(.footnote)
                 .foregroundStyle(Color.inkMuted)
                 .multilineTextAlignment(.center)
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var message: String {
+        let size = FileBrowser.size(content.size)
+        guard content.data == nil, FileKind.sendsBytes(path: content.path) else {
+            return "A binary file (\(size)) with no preview."
+        }
+        if content.size > FileKind.bytesLimit { return "Too large to preview (\(size))." }
+        // Under the limit but no bytes: a Mac from before it sent this kind.
+        return "Update Remote for OpenCode on the Mac to preview this (\(size))."
     }
 }

@@ -68,6 +68,21 @@ struct ProjectFilesTests {
         #expect(!FileKind.sendsBytes(path: "x/y.svg"))
     }
 
+    @Test("Audio and video play only once their bytes arrive")
+    func media() {
+        #expect(FileKind(path: "take.mp3", isText: false, hasData: true) == .audio)
+        #expect(FileKind(path: "Take.M4A", isText: false, hasData: true) == .audio)
+        #expect(FileKind(path: "demo.mov", isText: false, hasData: true) == .video)
+        #expect(FileKind(path: "demo.mp4", isText: false, hasData: false) == .binary)
+        #expect(FileKind.sendsBytes(path: "clips/demo.MP4"))
+        #expect(FileKind.sendsBytes(path: "sfx/hit.wav"))
+        // Nothing here decodes these, so they stay plain binary.
+        #expect(!FileKind.sendsBytes(path: "demo.webm"))
+        #expect(FileKind(path: "demo.webm", isText: false, hasData: false) == .binary)
+        // TypeScript is not a transport stream.
+        #expect(FileKind(path: "index.ts", isText: true, hasData: false) == .text)
+    }
+
     @Test("Folders sort before files, names in Finder order")
     func ordering() {
         let entries = [

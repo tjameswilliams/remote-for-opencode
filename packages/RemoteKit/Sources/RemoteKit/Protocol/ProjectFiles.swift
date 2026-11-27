@@ -50,7 +50,8 @@ public struct FileContent: Codable, Equatable, Sendable {
     public var size: Int
     /// The decoded text, for anything that reads as UTF-8.
     public var text: String?
-    /// The bytes, for what renders natively (images, PDFs). Base64 on the
+    /// The bytes, for what renders natively (images, PDFs, audio and
+    /// video AVFoundation plays). Base64 on the
     /// wire, which the frame compression mostly wins back.
     public var data: Data?
     /// `text` is the head of a file larger than the Mac sends.
@@ -81,7 +82,7 @@ public struct FileContent: Codable, Equatable, Sendable {
 
 /// Which viewer a file gets.
 public enum FileKind: Equatable, Sendable {
-    case image, pdf, svg, html, markdown, text
+    case image, pdf, audio, video, svg, html, markdown, text
     /// Bytes nothing here renders, or too big to send.
     case binary
 
@@ -89,10 +90,24 @@ public enum FileKind: Equatable, Sendable {
         "png", "jpg", "jpeg", "gif", "heic", "heif", "webp", "bmp", "tif", "tiff", "ico", "icns",
     ]
 
+    /// What AVFoundation plays on both platforms. WebM, MKV and Ogg are
+    /// left out: they would arrive as bytes nothing here can decode.
+    public static let audioExtensions: Set<String> = [
+        "mp3", "m4a", "aac", "wav", "aif", "aiff", "aifc", "caf", "flac",
+    ]
+
+    public static let videoExtensions: Set<String> = ["mp4", "m4v", "mov"]
+
+    /// The most raw bytes the Mac sends for one file: the whole file
+    /// travels as one frame, so a long recording stays a "too large".
+    public static let bytesLimit = 25 << 20
+
     public init(path: String, isText: Bool, hasData: Bool) {
         let ext = (path as NSString).pathExtension.lowercased()
         if Self.imageExtensions.contains(ext) { self = hasData ? .image : .binary; return }
         if ext == "pdf" { self = hasData ? .pdf : .binary; return }
+        if Self.audioExtensions.contains(ext) { self = hasData ? .audio : .binary; return }
+        if Self.videoExtensions.contains(ext) { self = hasData ? .video : .binary; return }
         guard isText else { self = .binary; return }
         switch ext {
         case "svg": self = .svg
@@ -106,6 +121,7 @@ public enum FileKind: Equatable, Sendable {
     public static func sendsBytes(path: String) -> Bool {
         let ext = (path as NSString).pathExtension.lowercased()
         return imageExtensions.contains(ext) || ext == "pdf"
+            || audioExtensions.contains(ext) || videoExtensions.contains(ext)
     }
 
     /// Has a rendered view and a source view to switch between.
