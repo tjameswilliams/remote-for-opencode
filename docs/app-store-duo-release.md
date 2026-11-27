@@ -152,8 +152,8 @@ Not done:
   `iphone/approve-preview.mp4` and the four new screenshots are not
   uploaded; replacing means removing the old ones first.
 - No Header asset (21:9, 3840 x 1646).
-- **No build.** The archive is at `build/phone-1.8/Phone.xcarchive`, but
-  the export failed with "No Accounts": Xcode has no Apple account signed
-  in. Sign in under Xcode, Settings, Accounts, then run the two
-  `-exportArchive` commands from `releasing.md` with `B=build/phone-1.8`.
+- Build 1.8 (12) is uploaded, processed and attached to version 1.8
+  (export checked: `aps-environment: production`, iCloud Production). The
+  export needed an Apple account signed in to Xcode, which had gone
+  missing.
 - Not submitted for review.
