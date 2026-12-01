@@ -28,7 +28,15 @@ import OSLog
 enum Punch {
     /// All punch state — sockets, streams, timers — lives on this queue.
     /// Callbacks out to the app hop to main.
-    static let queue = DispatchQueue(label: "com.timwilliams.opencodego.punch")
+    ///
+    /// The priority is stated rather than inherited. The Mac companion is a
+    /// menu bar app with no window most of the day, which is exactly the
+    /// kind of process the system feels free to run late, and everything
+    /// here is latency the user feels: a probe answered a minute late is a
+    /// failed connection (issue 10).
+    static let queue = DispatchQueue(
+        label: "com.timwilliams.opencodego.punch", qos: .userInitiated
+    )
     static let logger = Logger(subsystem: "com.timwilliams.opencodego", category: "punch")
 
     static func sessionID() -> UInt64 {
@@ -144,6 +152,61 @@ enum Punch {
     }
 }
 
+/// Keeps the system from napping this process while it is waiting to be
+/// dialled.
+///
+/// App Nap exists for apps with nothing on screen, and a menu bar companion
+/// with its window closed looks like one. A napped process has its timers
+/// stretched and its threads run at the lowest priority, and the Mac's half
+/// of the punch is nothing but timers: the keepalive that holds the NAT
+/// open, the poll that notices the phone dialling, the fast probes that
+/// answer it. Throttled, each of them fires tens of seconds late, which from
+/// the phone is a Mac that goes silent for a minute and then answers as if
+/// nothing happened (issue 10). Idle system sleep stays allowed: this keeps
+/// the app awake, not the Mac.
+final class NapGuard {
+    private var token: NSObjectProtocol?
+
+    func hold() {
+        #if os(macOS)
+        guard token == nil else { return }
+        token = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "Listening for a paired device"
+        )
+        #endif
+    }
+
+    func release() {
+        #if os(macOS)
+        if let token { ProcessInfo.processInfo.endActivity(token) }
+        token = nil
+        #endif
+    }
+}
+
+/// Turns refused sends into log lines without turning a dead route into a
+/// flood: the first refusal is logged, then any change of error or
+/// destination, then every hundredth repeat. Used on the punch queue only.
+final class SendFaults {
+    private var last: (code: Int32, destination: String)?
+    private var repeats = 0
+
+    func note(_ code: Int32, _ destination: String) {
+        if let last, last.code == code, last.destination == destination {
+            repeats += 1
+            guard repeats % 100 == 0 else { return }
+        } else {
+            last = (code, destination)
+            repeats = 0
+        }
+        let reason = String(cString: strerror(code))
+        let detail = "\(destination): \(reason) (errno \(code))"
+            + (repeats > 0 ? ", \(repeats) repeats" : "")
+        Punch.logger.error("send refused to \(detail, privacy: .public)")
+    }
+}
+
 /// One writer for the rendezvous record, so a slow write can never land on
 /// top of a newer one. Requests that arrive while a write is in flight are
 /// coalesced: only the newest set of endpoints is worth writing, but a
@@ -184,7 +247,10 @@ final class ReflexiveProbe {
     /// whole thing runs off the punch queue and sends from there.
     func probe(over socket: UDPSocket) {
         for (host, port) in Stun.servers {
-            DispatchQueue.global(qos: .utility).async { [weak self] in
+            // Not utility: on a napped or busy Mac that class waits behind
+            // everything, and the first answer is what publishes the
+            // address the phone will dial.
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let ip = Stun.resolve(host) else { return }
                 let (message, txid) = Stun.bindingRequest()
                 Punch.queue.async {
@@ -236,6 +302,20 @@ public final class PunchListener {
         let key: SymmetricKey
         var candidates: [PeerEndpoint] = []
         var urgentUntil = Date.distantPast
+        /// Where this peer's last authentic packet actually came from, and
+        /// when. Better evidence than any published candidate: a NAT that
+        /// maps per destination shows us an address STUN never saw.
+        var observed: (endpoint: PeerEndpoint, at: Date)?
+
+        /// Everything worth pinging: what the peer published, plus where
+        /// it was last really heard from while that is still fresh.
+        func targets(now: Date) -> [PeerEndpoint] {
+            guard let observed,
+                  now.timeIntervalSince(observed.at) < PunchListener.observedLifetime,
+                  !candidates.contains(observed.endpoint)
+            else { return candidates }
+            return candidates + [observed.endpoint]
+        }
     }
 
     private var socket: UDPSocket?
@@ -252,6 +332,9 @@ public final class PunchListener {
     private var running = false
     private var rejected = 0
     private var lastProbeSource: PeerEndpoint?
+    private var lastTickAt: Date?
+    private let napGuard = NapGuard()
+    private let sendFaults = SendFaults()
 
     /// How often the Mac re-asks STUN where it is. NAT mappings and public
     /// addresses do change; a stale reflexive candidate is a dead one.
@@ -270,6 +353,25 @@ public final class PunchListener {
     /// Cadence while the phone is actively dialling.
     private static let urgentPingInterval: TimeInterval = 0.25
     private static let urgentWindow: TimeInterval = 30
+    /// How long an address a peer was heard from keeps getting keepalives
+    /// after its last packet. Long enough to span the gap between two
+    /// questions in one sitting, short enough that a phone that has left
+    /// for another network stops costing packets.
+    fileprivate static let observedLifetime: TimeInterval = 10 * 60
+    /// A clock that fires every quarter second and is this late has been
+    /// held back by something outside this file. Worth a log line, because
+    /// from the phone that is indistinguishable from a dead Mac.
+    private static let stallThreshold: TimeInterval = 3
+    /// The port the listener last bound, asked for again at the next start.
+    ///
+    /// A fresh ephemeral port on every launch made a restart look like a
+    /// new Mac: the address the phone remembered was dead, the NAT mapping
+    /// was new, and the first dial afterwards had to wait out a STUN round
+    /// trip, a CloudKit write, and the phone's refetch before anything
+    /// could land. Most routers keep the port when they map it, so the
+    /// same local port is usually the same public endpoint, and the path
+    /// the phone already proved keeps working across the restart.
+    private static let portKey = "opencodego.punchPort"
 
     public init() {}
 
@@ -296,16 +398,26 @@ public final class PunchListener {
             // authenticate with. The listener starts when pairing completes.
             guard !slots.isEmpty else { return }
             do {
-                let socket = try UDPSocket()
+                let remembered = UserDefaults.standard.integer(forKey: Self.portKey)
+                let socket = try UDPSocket(preferredPort: UInt16(exactly: remembered) ?? 0)
+                UserDefaults.standard.set(Int(socket.localPort()), forKey: Self.portKey)
                 socket.onDatagram = { [weak self] data, host, port in
                     // Already on the socket's queue; hop to ours so all
                     // punch state has a single owner.
+                    let arrived = Date()
                     Punch.queue.async {
-                        self?.receive(data, from: PeerEndpoint(host: host, port: port))
+                        self?.receive(
+                            data, from: PeerEndpoint(host: host, port: port), arrived: arrived
+                        )
                     }
+                }
+                socket.onSendError = { [sendFaults] code, destination in
+                    sendFaults.note(code, destination)
                 }
                 self.socket = socket
                 running = true
+                lastTickAt = nil
+                napGuard.hold()
                 let t = DispatchSource.makeTimerSource(queue: Punch.queue)
                 t.schedule(deadline: .now(), repeating: 0.25)
                 t.setEventHandler { [weak self] in self?.tick() }
@@ -325,6 +437,7 @@ public final class PunchListener {
     public func stop() {
         Punch.queue.async { [self] in
             running = false
+            napGuard.release()
             timer?.cancel()
             timer = nil
             for stream in streams.values { stream.close() }
@@ -341,6 +454,24 @@ public final class PunchListener {
         guard running, let socket else { return }
         let now = Date()
 
+        if let last = lastTickAt {
+            let gap = now.timeIntervalSince(last)
+            if gap > Self.stallThreshold {
+                // The Mac sleeping is the innocent cause. With the Mac awake
+                // this is the process being throttled, and every second of
+                // it was a second nobody answered the phone.
+                Punch.logger.error(
+                    "punch clock stalled for \(Int(gap), privacy: .public)s (system sleep, or this process was throttled)"
+                )
+                // Whatever we knew is that much staler: re-ask and re-poll
+                // now rather than waiting out intervals set before the gap.
+                nextStunAt = .distantPast
+                nextPollAt = .distantPast
+                nextPingAt = .distantPast
+            }
+        }
+        lastTickAt = now
+
         if now >= nextStunAt {
             nextStunAt = now.addingTimeInterval(Self.stunInterval)
             probe.probe(over: socket)
@@ -353,21 +484,23 @@ public final class PunchListener {
             nextPollAt = now.addingTimeInterval(Self.pollInterval)
             pollPeers()
         }
-        if now >= nextPingAt, slots.contains(where: { !$0.candidates.isEmpty }) {
+        if now >= nextPingAt, slots.contains(where: { !$0.targets(now: now).isEmpty }) {
             let urgent = slots.contains { now < $0.urgentUntil }
             nextPingAt = now.addingTimeInterval(
                 urgent ? Self.urgentPingInterval : Self.pingInterval
             )
-            sendProbes()
+            sendProbes(now: now)
         }
     }
 
-    private func sendProbes() {
+    private func sendProbes(now: Date) {
         guard let socket else { return }
-        for slot in slots where !slot.candidates.isEmpty {
+        for slot in slots {
+            let targets = slot.targets(now: now)
+            guard !targets.isEmpty else { continue }
             let ping = PunchPacket(kind: .ping).encoded(key: slot.key)
-            for candidate in slot.candidates {
-                socket.send(ping, to: candidate)
+            for target in targets {
+                socket.send(ping, to: target)
             }
         }
     }
@@ -443,8 +576,18 @@ public final class PunchListener {
 
     // MARK: Receive
 
-    private func receive(_ data: Data, from source: PeerEndpoint) {
+    private func receive(_ data: Data, from source: PeerEndpoint, arrived: Date) {
         guard running, let socket else { return }
+        // The datagram was read off the socket at `arrived` and is only now
+        // being looked at. Normally that is microseconds; when it is not,
+        // this queue was held up, and the log should say so in the same
+        // breath as the probe it delayed.
+        let waited = Date().timeIntervalSince(arrived)
+        if waited > 1 {
+            Punch.logger.error(
+                "datagram from \(source.text, privacy: .public) waited \(String(format: "%.1f", waited), privacy: .public)s to be handled"
+            )
+        }
         let stun = probe.consume(data)
         if stun.handled {
             // Only a *changed* address is worth a CloudKit write; STUN
@@ -455,7 +598,7 @@ public final class PunchListener {
         // Which peer sent this is whichever key decodes it — the packet
         // authenticates and identifies in one step. Peers number in the
         // single digits and an HMAC check costs microseconds.
-        guard let (packet, key) = decode(data) else {
+        guard let (packet, key, index) = decode(data) else {
             // Something reached our socket and wasn't ours. Usually internet
             // background noise, but if it correlates with a dial attempt it
             // means the peer's packets ARE arriving and the key is wrong.
@@ -468,6 +611,8 @@ public final class PunchListener {
             }
             return
         }
+        // Authentic, so this is where the peer really is right now.
+        slots[index].observed = (source, Date())
 
         if packet.session == 0 {
             // A probe from the phone. Answering it is what opens our NAT for
@@ -492,10 +637,10 @@ public final class PunchListener {
         accept(session: packet.session, from: source, key: key, socket: socket)
     }
 
-    private func decode(_ data: Data) -> (PunchPacket, SymmetricKey)? {
-        for slot in slots {
+    private func decode(_ data: Data) -> (PunchPacket, SymmetricKey, Int)? {
+        for (index, slot) in slots.enumerated() {
             if let packet = PunchPacket.decode(data, key: slot.key) {
-                return (packet, slot.key)
+                return (packet, slot.key, index)
             }
         }
         return nil
@@ -579,6 +724,7 @@ public final class PunchClient {
     private var deadline = Date.distantPast
     private var nextFetchAt = Date.distantPast
     private var nextAnnounceAt = Date.distantPast
+    private let sendFaults = SendFaults()
 
     /// How long to wait for the remembered endpoint to answer before giving
     /// up on it. One RTT is typically 20–80 ms; this is generous for cellular
@@ -667,6 +813,9 @@ public final class PunchClient {
                                     data, from: PeerEndpoint(host: host, port: port), key: key
                                 )
                             }
+                        }
+                        fresh.onSendError = { [sendFaults] code, destination in
+                            sendFaults.note(code, destination)
                         }
                         socket = fresh
                         probe.probe(over: fresh)

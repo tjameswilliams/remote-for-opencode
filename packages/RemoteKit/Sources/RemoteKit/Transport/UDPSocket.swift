@@ -13,32 +13,49 @@ import Foundation
 /// which validated the punch on real hardware over cellular.
 final class UDPSocket {
     let fd: Int32
-    private let queue = DispatchQueue(label: "com.timwilliams.opencodego.udp")
+    /// An explicit priority, because the default is whatever the system
+    /// decides a windowless menu bar app deserves, and an answer to a punch
+    /// probe that waits behind background work is an answer that arrives
+    /// after the phone has given up.
+    private let queue = DispatchQueue(label: "com.timwilliams.opencodego.udp", qos: .userInitiated)
     private var source: DispatchSourceRead?
     private var closed = false
 
     /// Called on `queue` for every datagram: payload, source IP, source port.
     var onDatagram: ((Data, String, UInt16) -> Void)?
+    /// Called on the sending queue when the kernel refuses a datagram, with
+    /// the errno and the destination. A refused send is otherwise invisible:
+    /// the peer simply never hears from us.
+    var onSendError: ((Int32, String) -> Void)?
 
-    init() throws {
+    /// Binds `preferredPort` when it is free, and an ephemeral port
+    /// otherwise (0 asks for an ephemeral one outright). Read the outcome
+    /// back with `localPort()`.
+    init(preferredPort: UInt16 = 0) throws {
         fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else { throw PairingError.network("socket() failed") }
         var yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
-        var addr = sockaddr_in()
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0 // ephemeral; read back via localPort()
-        addr.sin_addr.s_addr = INADDR_ANY
-        let rc = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
+        var rc = Self.bind(fd, port: preferredPort)
+        if rc != 0, preferredPort != 0 { rc = Self.bind(fd, port: 0) }
         guard rc == 0 else {
+            let code = errno
             Darwin.close(fd)
-            throw PairingError.network("bind() failed: errno \(errno)")
+            throw PairingError.network("bind() failed: errno \(code)")
         }
         startReceiving()
+    }
+
+    private static func bind(_ fd: Int32, port: UInt16) -> Int32 {
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr.s_addr = INADDR_ANY
+        return withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
     }
 
     deinit { close() }
@@ -72,14 +89,15 @@ final class UDPSocket {
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = port.bigEndian
         guard inet_pton(AF_INET, host, &addr.sin_addr) == 1 else { return }
-        data.withUnsafeBytes { (buf: UnsafeRawBufferPointer) in
-            _ = withUnsafePointer(to: &addr) {
+        let sent = data.withUnsafeBytes { (buf: UnsafeRawBufferPointer) in
+            withUnsafePointer(to: &addr) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                     sendto(fd, buf.baseAddress, buf.count, 0, $0,
                            socklen_t(MemoryLayout<sockaddr_in>.size))
                 }
             }
         }
+        if sent < 0 { onSendError?(errno, "\(host):\(port)") }
     }
 
     private func startReceiving() {
