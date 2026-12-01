@@ -7,6 +7,7 @@ import SwiftUI
 /// authenticated channel, and give pairing a window to happen in.
 @main
 struct MacCompanionApp: App {
+    @NSApplicationDelegateAdaptor(LaunchDelegate.self) private var launchDelegate
     @StateObject private var opencode: OpenCodeProcess
     @StateObject private var phone = ConnectedClients.shared
     @StateObject private var server: RemoteServer
@@ -87,11 +88,13 @@ struct MacCompanionApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("Remote for OpenCode", systemImage: menuSymbol) {
+        MenuBarExtra {
             StatusMenu(
                 opencode: opencode, phone: phone, server: server, modelSources: modelSources,
                 updater: Self.updatesConfigured ? updater : nil
             )
+        } label: {
+            MenuBarLabel(symbol: menuSymbol)
         }
 
         Window("Workspace", id: "workspace") {
@@ -296,5 +299,66 @@ struct DevicesWindow: View {
                 .foregroundStyle(.red)
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// The menu bar icon, and the one view that exists from launch: the only
+/// place that can hand `openWindow` to code outside the view tree.
+private struct MenuBarLabel: View {
+    let symbol: String
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Label("Remote for OpenCode", systemImage: symbol)
+            .labelStyle(.iconOnly)
+            .onAppear {
+                WorkspaceOpener.shared.attach {
+                    openWindow(id: "workspace")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+            }
+    }
+}
+
+/// Opens the Workspace window on behalf of the app delegate. A request
+/// that arrives before the menu bar icon exists waits for it.
+@MainActor
+final class WorkspaceOpener {
+    static let shared = WorkspaceOpener()
+
+    private var open: (() -> Void)?
+    private var pending = false
+
+    func attach(_ open: @escaping () -> Void) {
+        self.open = open
+        if pending {
+            pending = false
+            open()
+        }
+    }
+
+    func request() {
+        if let open { open() } else { pending = true }
+    }
+}
+
+/// Starting the app shows the Workspace. A menu bar icon alone reads as
+/// "nothing happened" to anyone who just double-clicked the app, so the
+/// window opens at launch and again whenever the app is opened while it
+/// is already running. A launch at login is the exception: there the
+/// companion is a background service and stays out of the way.
+final class LaunchDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_: Notification) {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let atLogin = event?.eventID == kAEOpenApplication
+            && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        if !atLogin {
+            WorkspaceOpener.shared.request()
+        }
+    }
+
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        WorkspaceOpener.shared.request()
+        return false
     }
 }
