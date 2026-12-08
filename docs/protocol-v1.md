@@ -70,6 +70,19 @@ have already observed.
   `roots=true` leaves out subagent sessions (verified 1.18.15; without it a
   subagent's session listed as a thread of its own); the companion also
   drops any item with a `parentID`. 2.x: `GET /api/session?parentID=null`.
+- Each session also carries `busy` and `finished`, which OpenCode does not
+  report in the list: the companion fills them in from the event feed it
+  already reads (`SessionActivity`). `busy` is true from a session's first
+  `message.part.*` event (or from the moment a turn is started through the
+  companion) until its `session.idle`; `finished` is the Mac's clock at
+  that idle, kept for the companion's current run only. On 2.x the one
+  `/api/event` feed covers every session, a TUI turn included, through a
+  standing subscription that starts with the first `sessions` request. On
+  1.x the feed is per project, so only sessions the companion is reading
+  are known: turns it started, and threads a client has open. Clients
+  show a pulsing dot for `busy`, and an unread dot when
+  `max(updated, finished)` is later than the last value they had on
+  screen. Both fields are absent from an older companion.
 
 ### `prompt`
 - `POST /session?directory=…` body `{title?, agent?, model?, permission?: PermissionRule[]}`
@@ -473,6 +486,10 @@ Two sources with different lifetimes:
   (`limit.context` per model, fetched once per pump), because a
   default-model prompt means the client can't name the model it would be
   dividing by. Clients render a raw token count when it's absent.
+- `usage.model` is `"providerID/modelID"` from the same assistant message.
+  A client with no model pick on record for the thread adopts it, so a
+  thread opened for the first time continues on the model it last ran
+  with, not on whatever was picked most recently elsewhere.
 - Cold load: a `transcript` answer appends one `usage` event after the
   parts and diff, read from the last assistant message with non-zero
   tokens in `GET /session/{id}/message` (cost from `GET /session/{id}`),

@@ -1079,6 +1079,7 @@ struct OpenCodeAdapter {
             var usage = Self.usage(from: info)
         else { return nil }
         usage.contextLimit = try? await contextLimit(for: info)
+        usage.model = Self.modelID(of: info)
         // Cost is the one number that is meant to accumulate; the session
         // record carries the running total.
         let session = api == .v2
@@ -1086,6 +1087,14 @@ struct OpenCodeAdapter {
             : try? await get("/session/\(sessionID)", directory: directory) as? [String: Any]
         usage.cost = (session?["cost"] as? NSNumber)?.doubleValue
         return usage
+    }
+
+    /// "provider/model" for the model an assistant message ran on.
+    static func modelID(of message: [String: Any]) -> String? {
+        guard let providerID = message["providerID"] as? String,
+              let modelID = message["modelID"] as? String
+        else { return nil }
+        return "\(providerID)/\(modelID)"
     }
 
     /// The context window of the model an assistant message ran on

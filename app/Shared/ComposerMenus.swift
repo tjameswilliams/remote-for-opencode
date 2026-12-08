@@ -8,7 +8,9 @@ import SwiftUI
 /// The model selector: a chip that opens a menu of what's configured,
 /// grouped into a submenu per provider so a long catalogue stays usable.
 struct ModelMenu: View {
-    @ObservedObject var models: ModelStore
+    /// This thread's pick; the catalogue it chooses from rides along.
+    @ObservedObject var choice: ModelChoice
+    private var models: ModelStore { choice.catalogue }
 
     private var byProvider: [(provider: String, models: [AgentModel])] {
         Dictionary(grouping: models.models, by: \.provider)
@@ -28,11 +30,11 @@ struct ModelMenu: View {
                 }
             }
             Button {
-                models.selected = nil
+                choice.select(nil)
             } label: {
                 Label(
                     "Mac's default",
-                    systemImage: models.selected == nil ? "checkmark" : "desktopcomputer"
+                    systemImage: choice.selected == nil ? "checkmark" : "desktopcomputer"
                 )
             }
             // One flat list when it fits in a menu; providers as submenus
@@ -55,7 +57,7 @@ struct ModelMenu: View {
                 if models.loading, models.models.isEmpty {
                     ProgressView().controlSize(.mini)
                 }
-                Text(models.label).lineLimit(1)
+                Text(choice.label).lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
             }
@@ -65,15 +67,15 @@ struct ModelMenu: View {
             .background(Capsule().fill(Color.primary.opacity(0.08)))
         }
         .tint(.primary)
-        .accessibilityLabel("Model: \(models.label). Tap to change.")
+        .accessibilityLabel("Model: \(choice.label). Tap to change.")
     }
 
     @ViewBuilder
     private func button(for model: AgentModel) -> some View {
         Button {
-            models.selected = model
+            choice.select(model)
         } label: {
-            if models.selected?.id == model.id {
+            if choice.selected?.id == model.id {
                 Label(model.name, systemImage: "checkmark")
             } else {
                 Text(model.name)

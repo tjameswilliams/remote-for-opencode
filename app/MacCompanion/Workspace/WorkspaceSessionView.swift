@@ -17,6 +17,10 @@ struct WorkspaceSessionView: View {
     /// Per conversation, unlike the window's stores: which MCP servers
     /// this thread exposes is the thread's own property.
     @StateObject private var mcp: McpStore
+    /// This thread's model, for the same reason: a thread keeps what it
+    /// last ran on, whatever is picked in another one.
+    @StateObject private var model: ModelChoice
+    private let activity = ThreadActivity.shared
     @State private var input = ""
     @StateObject private var attachments = PromptAttachments()
     /// What the inspector's badge and the Dock count: asks waiting on you.
@@ -34,6 +38,7 @@ struct WorkspaceSessionView: View {
         _mcp = StateObject(wrappedValue: McpStore(
             project: project, session: session, makeLink: state.makeLink
         ))
+        _model = StateObject(wrappedValue: ModelChoice(catalogue: state.models, session: session))
     }
 
     /// Commands to offer right now, or nil when the user isn't typing one.
@@ -93,7 +98,7 @@ struct WorkspaceSessionView: View {
                 input: $input,
                 running: turn.running,
                 attachments: attachments,
-                models: state.models,
+                models: model,
                 agents: state.agents,
                 mcp: mcp,
                 onSend: send,
@@ -157,7 +162,12 @@ struct WorkspaceSessionView: View {
             // is buried; approvals are foreground-only on the desktop.
             NSApp.dockTile.badgeLabel = pending > 0 ? String(pending) : nil
         }
-        .onDisappear { NSApp.dockTile.badgeLabel = nil }
+        .onAppear { activity.enter(turn.session) }
+        .onDisappear {
+            NSApp.dockTile.badgeLabel = nil
+            activity.leave(turn.session, running: turn.running)
+        }
+        .onChange(of: turn.usage?.model) { model.observe(model: turn.usage?.model) }
         .onChange(of: attachments.error) {
             if let message = attachments.error { turn.error = message }
         }
@@ -184,7 +194,11 @@ struct WorkspaceSessionView: View {
             // put it in the sidebar as the selected row, and start the
             // watch the cold path skipped because there was nothing to
             // watch yet.
-            guard let id = turn.session, case let .project(project) = state.selection else { return }
+            guard let id = turn.session else { return }
+            model.adopt(session: id)
+            activity.enter(id)
+            if turn.running { activity.turn(id, running: true) }
+            guard case let .project(project) = state.selection else { return }
             state.adopt(session: id, in: project)
             turn.watch()
         }
@@ -194,13 +208,14 @@ struct WorkspaceSessionView: View {
             }
         }
         .onChange(of: turn.running) {
-            // A finished turn moved this conversation to the top of its
-            // project on the Mac; the sidebar should agree without a ⌘R.
+            // The sidebar's dot follows the turn. A finished one also
+            // moved this conversation to the top of its project on the
+            // Mac, and marking it stale is what has the sidebar reload
+            // and agree without a ⌘R.
+            activity.turn(turn.session, running: turn.running)
             guard !turn.running else { return }
             // Files the agent just created should link too.
             Task { await files.reloadIndex() }
-            guard turn.session != nil else { return }
-            Task { await state.loadSessions() }
         }
         .task {
             // Watch first, then load: anything that lands between the two
@@ -218,10 +233,11 @@ struct WorkspaceSessionView: View {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
         input = ""
+        model.pin()
         turn.send(
             text,
             attachments: attachments,
-            model: state.models.selected,
+            model: model.selected,
             agent: state.agents.selected?.name,
             knownCommands: state.commands.commands,
             mcp: mcp.wireMap

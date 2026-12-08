@@ -10,6 +10,8 @@ import SwiftUI
 struct HomeView: View {
     @State private var projects: [Project] = []
     @State private var sessions: [Session] = []
+    /// Which threads are working, and which hold an unread answer.
+    @ObservedObject private var activity = ThreadActivity.shared
     /// Disclosure the user has set by hand, by project id. Anything absent
     /// falls back to the default: only the freshest project open.
     @State private var toggled: [String: Bool] = [:]
@@ -249,6 +251,22 @@ struct HomeView: View {
             }
             .refreshable { await load() }
             .task { await load() }
+            // A turn finished or a thread was left: the list's copy is old.
+            .onChange(of: activity.stale) {
+                Task { await loadSessions(quiet: true) }
+            }
+            // A thread working in the background has nobody watching it,
+            // so while one is and this list is on screen, it asks again
+            // until the thread stops: that is what turns its pulsing dot
+            // into an unread one.
+            .task(id: sessions.contains { $0.busy == true }) {
+                guard sessions.contains(where: { $0.busy == true }) else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(4))
+                    guard !Task.isCancelled else { return }
+                    await loadSessions(quiet: true)
+                }
+            }
             // Returning to the app is the moment a session started
             // elsewhere (the OpenCode CLI on the Mac) should already be in
             // the list, without knowing to pull down.
@@ -321,6 +339,7 @@ struct HomeView: View {
         if let mock = Self.harnessData {
             projects = mock.projects
             sessions = mock.sessions
+            activity.observe(mock.sessions)
             waiting = mock.waiting
             reachable = true
             if selection == nil, let id = Self.harnessSelection,
@@ -639,7 +658,9 @@ struct HomeView: View {
                         .background(.quaternary, in: Capsule())
                         .foregroundStyle(Color.inkMuted)
                 } else if !group.sessions.isEmpty, !isExpanded(group) {
-                    // A folded group still says how much it holds.
+                    // A folded group still says how much it holds, and
+                    // whether anything inside wants a look.
+                    ThreadStatusDot(status: activity.status(of: group.sessions))
                     Text("\(group.sessions.count)")
                         .font(.caption)
                         .foregroundStyle(Color.inkFaint)
@@ -665,9 +686,13 @@ struct HomeView: View {
     /// No directory subtitle here: the project row above already says it.
     private func sessionRow(_ session: Session) -> some View {
         NavigationLink(value: Destination.session(session)) {
-            Text(session.title ?? "Untitled session")
-                .lineLimit(1)
-                .padding(.leading, indent)
+            HStack(spacing: 8) {
+                Text(session.title ?? "Untitled session")
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                ThreadStatusDot(status: activity.status(of: session))
+            }
+            .padding(.leading, indent)
         }
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) { delete(session) } label: {
@@ -744,8 +769,9 @@ struct HomeView: View {
     }
 
     /// Sessions alone — what a search re-runs without disturbing the
-    /// project list or the presence probe.
-    private func loadSessions() async {
+    /// project list or the presence probe. `quiet` is for the list's own
+    /// background refreshes, whose failures are not worth a banner.
+    private func loadSessions(quiet: Bool = false) async {
         #if DEBUG
         if Self.harnessData != nil { return }
         #endif
@@ -753,8 +779,13 @@ struct HomeView: View {
         request.search = search.isEmpty ? nil : search
         for await event in CompanionLink().run(request) {
             switch event.kind {
-            case "sessions": sessions = event.sessions ?? []
-            case "failed": error = event.text
+            case "sessions":
+                let fresh = event.sessions ?? []
+                // Asked again every few seconds while a thread works; an
+                // unchanged list is not worth a redraw.
+                if fresh != sessions { sessions = fresh }
+                activity.observe(fresh)
+            case "failed": if !quiet { error = event.text }
             default: break
             }
         }

@@ -24,6 +24,10 @@ struct SessionView: View {
     @State private var railed = false
     @StateObject private var dictation = Dictation()
     @ObservedObject private var models = ModelStore.shared
+    /// This thread's model. Per conversation, like the MCP switches: a
+    /// thread keeps what it last ran on, whatever is picked elsewhere.
+    @StateObject private var model: ModelChoice
+    private let activity = ThreadActivity.shared
     @ObservedObject private var commands = CommandStore.shared
     @ObservedObject private var agents = AgentStore.shared
     /// Per conversation, unlike the stores above: which MCP servers this
@@ -53,6 +57,7 @@ struct SessionView: View {
         _attachments = StateObject(wrappedValue: DraftStore.shared.attachments(for: key))
         _turn = StateObject(wrappedValue: TurnController(project: project, session: session))
         _mcp = StateObject(wrappedValue: McpStore(project: project, session: session))
+        _model = StateObject(wrappedValue: ModelChoice(catalogue: .shared, session: session))
         _fileBrowser = StateObject(wrappedValue: FileBrowser(
             project: project, makeLink: { CompanionLink() }
         ))
@@ -116,7 +121,7 @@ struct SessionView: View {
                 running: turn.running,
                 dictation: dictation,
                 attachments: attachments,
-                models: models,
+                models: model,
                 agents: agents,
                 mcp: mcp,
                 onDictate: {
@@ -216,9 +221,11 @@ struct SessionView: View {
             onTop = true
             DraftStore.shared.keep(attachments, for: draftKey)
             inspector.attach(turn: turn)
+            activity.enter(turn.session)
         }
         .onDisappear {
             onTop = false
+            activity.leave(turn.session, running: turn.running)
             inspector.detach(turn)
             DraftStore.shared.settle(draftKey)
         }
@@ -243,7 +250,16 @@ struct SessionView: View {
         .onChange(of: turn.running) {
             // Files the agent just created should link too.
             if !turn.running { Task { await fileBrowser.reloadIndex() } }
+            activity.turn(turn.session, running: turn.running)
         }
+        .onChange(of: turn.session) {
+            // A thread started here now has a session to be known by.
+            guard let id = turn.session else { return }
+            model.adopt(session: id)
+            if onTop { activity.enter(id) }
+            if turn.running { activity.turn(id, running: true) }
+        }
+        .onChange(of: turn.usage?.model) { model.observe(model: turn.usage?.model) }
         .animation(.easeOut(duration: 0.15), value: paletteMatches?.count)
         .animation(.easeOut(duration: 0.2), value: turn.permission?.id)
         .animation(.easeOut(duration: 0.2), value: turn.question?.id)
@@ -310,10 +326,11 @@ struct SessionView: View {
         // after our button action returns, refilling what we just cleared.
         // Clearing again on the next tick wins that race.
         Task { @MainActor in input = "" }
+        model.pin()
         turn.send(
             text,
             attachments: attachments,
-            model: models.selected,
+            model: model.selected,
             agent: agents.selected?.name,
             knownCommands: commands.commands,
             mcp: mcp.wireMap

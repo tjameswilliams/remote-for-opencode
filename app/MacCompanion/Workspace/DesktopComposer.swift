@@ -10,7 +10,7 @@ struct DesktopComposer: View {
     @Binding var input: String
     let running: Bool
     @ObservedObject var attachments: PromptAttachments
-    @ObservedObject var models: ModelStore
+    @ObservedObject var models: ModelChoice
     @ObservedObject var agents: AgentStore
     @ObservedObject var mcp: McpStore
     let onSend: () -> Void
@@ -55,7 +55,7 @@ struct DesktopComposer: View {
                 // Always present, even before the catalogue arrives:
                 // hiding it made a failed fetch look like a missing
                 // feature, which is exactly how it was first reported.
-                ModelMenu(models: models)
+                ModelMenu(choice: models)
                 if !agents.agents.isEmpty {
                     AgentMenu(agents: agents)
                 }

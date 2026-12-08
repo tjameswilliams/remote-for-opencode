@@ -312,7 +312,10 @@ private final class Connection {
                      // 100, not the adapter's default 20: clients group
                      // sessions under projects now, and 20 recents would
                      // starve every project but the busiest one.
-                     e.sessions = try await adapter.sessions(limit: 100, search: request.search)
+                     SessionActivity.shared.follow(adapter)
+                     e.sessions = SessionActivity.shared.stamp(
+                         try await adapter.sessions(limit: 100, search: request.search)
+                     )
                      return [e] }
         case "agents":
             answer {
@@ -1045,6 +1048,9 @@ enum TurnRunner {
                     failure: nil, stopAtIdle: false, emit: emit
                 )
             }
+            // Nobody is reading this session's events through here any
+            // more, whether the client hung up or OpenCode went away.
+            SessionActivity.shared.unobserved(sessionID)
             guard !Task.isCancelled else { return }
             try? await Task.sleep(for: .seconds(2))
         }
@@ -1234,6 +1240,7 @@ enum TurnRunner {
                 ?? (properties["part"] as? [String: Any])?["sessionID"] as? String
                 ?? (properties["info"] as? [String: Any])?["sessionID"] as? String
             if let eventSession, family.contains(eventSession) { onActivity?() }
+            SessionActivity.shared.note(type, properties: properties, session: eventSession)
             switch type {
             case "message.updated":
                 guard let info = properties["info"] as? [String: Any],
@@ -1256,6 +1263,7 @@ enum TurnRunner {
                     }
                     usage.contextLimit = contextLimits?["\(providerID)/\(modelID)"]
                 }
+                usage.model = OpenCodeAdapter.modelID(of: info)
                 usage.cost = sessionCost
                 guard usage != lastUsage else { continue }
                 lastUsage = usage

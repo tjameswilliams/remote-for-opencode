@@ -84,12 +84,37 @@ public struct Session: Codable, Hashable, Identifiable, Sendable {
     /// The project worktree it belongs to.
     public var directory: String?
     public var updated: Date?
+    /// The agent is working in this session right now, as far as the Mac
+    /// has seen. Absent from an older companion, and for a turn the Mac
+    /// has had no way to notice; a client reads absence as "not known to
+    /// be working", never as proof of rest.
+    public var busy: Bool?
+    /// When the Mac last saw a turn of this session end, on the Mac's
+    /// clock. Kept only for the companion's current run. A client compares
+    /// it (and `updated`) with what it last showed the user to decide
+    /// whether the thread has an answer nobody has read.
+    public var finished: Date?
 
-    public init(id: String, title: String? = nil, directory: String? = nil, updated: Date? = nil) {
+    public init(
+        id: String, title: String? = nil, directory: String? = nil, updated: Date? = nil,
+        busy: Bool? = nil, finished: Date? = nil
+    ) {
         self.id = id
         self.title = title
         self.directory = directory
         self.updated = updated
+        self.busy = busy
+        self.finished = finished
+    }
+
+    /// The latest moment anything is known to have happened here: what a
+    /// client holds against its own "last looked" mark.
+    public var lastActivity: Date? {
+        switch (updated, finished) {
+        case let (updated?, finished?): max(updated, finished)
+        case let (updated?, nil): updated
+        case let (nil, finished): finished
+        }
     }
 }
 
@@ -486,12 +511,17 @@ public struct TurnUsage: Codable, Equatable, Sendable {
     /// the Mac — the client can't always name the model (a default-model
     /// prompt never learns which one the Mac picked).
     public var contextLimit: Int?
+    /// The model these numbers were measured on, as "provider/model": the
+    /// one the thread last ran with, whichever client drove it. What a
+    /// thread's model picker settles on when nobody has picked here.
+    public var model: String?
 
     public init(
         input: Int? = nil, output: Int? = nil, reasoning: Int? = nil,
         cacheRead: Int? = nil, cacheWrite: Int? = nil,
-        cost: Double? = nil, contextLimit: Int? = nil
+        cost: Double? = nil, contextLimit: Int? = nil, model: String? = nil
     ) {
+        self.model = model
         self.input = input
         self.output = output
         self.reasoning = reasoning

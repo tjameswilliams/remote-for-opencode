@@ -221,14 +221,21 @@ final class WorkspaceState: ObservableObject {
     }
 
     /// Sessions alone — what a search re-runs without disturbing the
-    /// project list.
-    func loadSessions() async {
+    /// project list. `quiet` is for the sidebar's own background polling,
+    /// whose failures are not worth a banner: the next real request says
+    /// whether the Mac is in reach.
+    func loadSessions(quiet: Bool = false) async {
         var request = Wire.Request(kind: "sessions")
         request.search = search.isEmpty ? nil : search
         for await event in makeLink().run(request) {
             switch event.kind {
-            case "sessions": sessions = event.sessions ?? []
-            case "failed": error = event.text
+            case "sessions":
+                let fresh = event.sessions ?? []
+                // Polled every few seconds while a thread works; an
+                // unchanged list is not worth a redraw.
+                if fresh != sessions { sessions = fresh }
+                ThreadActivity.shared.observe(fresh)
+            case "failed": if !quiet { error = event.text }
             default: break
             }
         }

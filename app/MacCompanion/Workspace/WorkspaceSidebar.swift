@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 /// list style already agrees with the design language.
 struct WorkspaceSidebar: View {
     @ObservedObject var state: WorkspaceState
+    /// Which threads are working, and which hold an unread answer.
+    @ObservedObject private var activity = ThreadActivity.shared
     /// The list's own selection, forwarded to the store from `onChange`.
     /// Bound to the store directly, the outline view writes it from
     /// inside SwiftUI's update pass, and a published property written
@@ -67,6 +69,21 @@ struct WorkspaceSidebar: View {
         }
         .onChange(of: state.search) {
             if query != state.search { query = state.search }
+        }
+        // A turn finished or a thread was left: the list's copy is old.
+        .onChange(of: activity.stale) {
+            Task { await state.loadSessions(quiet: true) }
+        }
+        // A thread working in the background has nobody watching it, so
+        // while one is, the list asks again until it stops: that is what
+        // turns its pulsing dot into an unread one.
+        .task(id: state.sessions.contains { $0.busy == true }) {
+            guard state.sessions.contains(where: { $0.busy == true }) else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled else { return }
+                await state.loadSessions(quiet: true)
+            }
         }
         .alert("Rename session", isPresented: Binding(
             get: { renaming != nil },
@@ -338,7 +355,9 @@ struct WorkspaceSidebar: View {
                         .background(.quaternary, in: Capsule())
                         .foregroundStyle(Color.inkMuted)
                 } else if !group.sessions.isEmpty, !isExpanded(group) {
-                    // A folded group still says how much it holds.
+                    // A folded group still says how much it holds, and
+                    // whether anything inside wants a look.
+                    ThreadStatusDot(status: activity.status(of: group.sessions))
                     Text("\(group.sessions.count)")
                         .font(.caption)
                         .foregroundStyle(Color.inkFaint)
@@ -366,18 +385,22 @@ struct WorkspaceSidebar: View {
 
     /// No directory subtitle here: the project row above already says it.
     private func sessionRow(_ session: Session) -> some View {
-        Text(session.title ?? "Untitled session")
-            .lineLimit(1)
-            .padding(.leading, indent)
-            .tag(WorkspaceSelection.session(session))
-            .contextMenu {
-                Button("Rename…") {
-                    renaming = session
-                    newTitle = session.title ?? ""
-                }
-                Button("Delete", role: .destructive) {
-                    state.delete(session)
-                }
+        HStack(spacing: 6) {
+            Text(session.title ?? "Untitled session")
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            ThreadStatusDot(status: activity.status(of: session))
+        }
+        .padding(.leading, indent)
+        .tag(WorkspaceSelection.session(session))
+        .contextMenu {
+            Button("Rename…") {
+                renaming = session
+                newTitle = session.title ?? ""
             }
+            Button("Delete", role: .destructive) {
+                state.delete(session)
+            }
+        }
     }
 }

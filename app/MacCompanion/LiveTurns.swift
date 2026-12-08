@@ -43,6 +43,12 @@ final class LiveTurns {
     /// Turns still producing events. Anything that would take OpenCode
     /// down, such as a restart for a new config, waits for zero.
     var activeCount: Int { runs.values.filter { !$0.done }.count }
+
+    /// True while a turn started through this companion is still working
+    /// in `session`.
+    func isRunning(session: String) -> Bool {
+        runs.values.contains { !$0.done && $0.sessionID == session }
+    }
     /// Finished turns linger this long for late resumes, then age out.
     private static let retention: TimeInterval = 15 * 60
 
@@ -103,6 +109,7 @@ final class LiveTurns {
         if event.kind == "done" {
             run.done = true
             run.endedAt = Date()
+            if let session = run.sessionID { SessionActivity.shared.unobserved(session) }
         }
         guard let sink = run.sink else {
             // Nobody is listening — the phone's socket died, which is

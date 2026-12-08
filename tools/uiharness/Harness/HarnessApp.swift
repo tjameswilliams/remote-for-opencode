@@ -27,6 +27,7 @@ struct HarnessApp: App {
 
 struct HarnessView: View {
     @StateObject private var models = ModelStore.shared
+    @StateObject private var model = ModelChoice(catalogue: .shared, session: nil)
     @StateObject private var agents = AgentStore.shared
     @StateObject private var mcp = McpStore(project: "/tmp/harness", session: nil)
     @StateObject private var schedules = ScheduleStore()
@@ -66,6 +67,9 @@ struct HarnessView: View {
             patterns: ["npm run db:migrate"],
             always: ["npm run *"], risk: "high"
         ).with(session: "ses_rate")
+        // Dots need history: a first list that ends nine minutes ago, so
+        // the thread touched since then arrives unread.
+        ThreadActivity.shared.observe([session("ses_rate", "", "weather-api", 9)])
         HomeView.harnessData = (
             projects: [
                 Project(id: "chat", worktree: "/Users/sam/chat", name: "Chat", scratch: true),
@@ -75,7 +79,11 @@ struct HarnessView: View {
             ],
             sessions: [
                 session("ses_token", "Fix the token refresh race", "weather-api", 2),
-                session("ses_rate", "Add rate limiting to /forecast", "weather-api", 9),
+                {
+                    var working = session("ses_rate", "Add rate limiting to /forecast", "weather-api", 9)
+                    working.busy = true
+                    return working
+                }(),
                 session("ses_cache", "Cache forecasts for offline use", "weather-api", 140),
                 session("ses_swift6", "Move the client to Swift 6", "weather-api", 900),
                 session("ses_dark", "Dark mode for the project grid", "portfolio-site", 300),
@@ -342,7 +350,7 @@ struct HarnessView: View {
         Composer(
             input: $input, running: scene == 0 || scene == 1,
             dictation: dictation, attachments: attachments,
-            models: models, agents: agents, mcp: mcp,
+            models: model, agents: agents, mcp: mcp,
             onDictate: {}, onSend: {}
         )
         .frame(maxWidth: Measure.reading + 32)
