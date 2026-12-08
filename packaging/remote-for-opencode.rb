@@ -12,8 +12,8 @@
 # auto_updates true tells brew this app updates itself (via Sparkle), so
 # `brew upgrade` leaves it alone rather than fighting the in-app updater.
 cask "remote-for-opencode" do
-  version "1.11"
-  sha256 "78c24c231d259f2d8cd39bc7dfa2f1983ced4fe2296bb0a2be23d39869730d9d"
+  version "1.12"
+  sha256 "d9c94b0bbea93d8c450c8bf30df96d84b507a1025ed94a29d67de9719ac1b38f"
 
   # Versioned, not the stable /RemoteForOpenCode.dmg the website links: that
   # one is overwritten by every deploy, so pairing it with a pinned sha256
