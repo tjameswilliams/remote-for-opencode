@@ -85,7 +85,11 @@ extension OpenCodeAdapter {
             let capabilities = model["capabilities"] as? [String: Any]
             guard capabilities?["tools"] as? Bool != false else { continue }
             let input = capabilities?["input"] as? [String] ?? []
-            let variants = model["variants"] as? [[String: Any]] ?? []
+            // Each is `{id, settings}`; the id is what a session's model
+            // reference names, and all a client needs.
+            let variants = AgentModel.ordered(
+                variants: (model["variants"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+            )
             let compatibility = model["compatibility"] as? [String: Any]
             out.append(AgentModel(
                 providerID: providerID,
@@ -93,7 +97,8 @@ extension OpenCodeAdapter {
                 name: model["name"] as? String ?? id,
                 provider: names[providerID] ?? providerID,
                 reasoning: !variants.isEmpty || compatibility?["reasoningField"] != nil,
-                attachment: input.contains("image") || input.contains("pdf")
+                attachment: input.contains("image") || input.contains("pdf"),
+                variants: variants.isEmpty ? nil : variants
             ))
         }
         out.sort {
@@ -182,14 +187,18 @@ extension OpenCodeAdapter {
 
     func v2RunCommand(
         sessionID: String, directory: String, command: String, arguments: String,
-        providerID: String?, modelID: String?, attachments: [Attachment], agent: String?
+        providerID: String?, modelID: String?, variant: String?,
+        attachments: [Attachment], agent: String?
     ) async throws {
         // Same courtesy as 1.x: name the problem rather than relay a 404.
         let known = try await v2Commands()
         guard known.contains(where: { $0.name == command && $0.source != "session" }) else {
             throw AdapterError.unknownCommand(command)
         }
-        try await v2Select(sessionID: sessionID, providerID: providerID, modelID: modelID, agent: agent)
+        try await v2Select(
+            sessionID: sessionID, providerID: providerID, modelID: modelID,
+            variant: variant, agent: agent
+        )
         let (text, files) = try Self.v2Input(text: arguments, attachments: attachments)
         var body: [String: Any] = ["name": command, "text": text]
         if !files.isEmpty { body["files"] = files }
@@ -213,9 +222,13 @@ extension OpenCodeAdapter {
 
     func v2Prompt(
         sessionID: String, directory: String, text: String,
-        providerID: String, modelID: String, attachments: [Attachment], agent: String?
+        providerID: String, modelID: String, variant: String?,
+        attachments: [Attachment], agent: String?
     ) async throws {
-        try await v2Select(sessionID: sessionID, providerID: providerID, modelID: modelID, agent: agent)
+        try await v2Select(
+            sessionID: sessionID, providerID: providerID, modelID: modelID,
+            variant: variant, agent: agent
+        )
         let (text, files) = try Self.v2Input(text: text, attachments: attachments)
         var body: [String: Any] = ["text": text]
         if !files.isEmpty { body["files"] = files }
@@ -224,18 +237,29 @@ extension OpenCodeAdapter {
 
     /// Model and agent are session state in 2.x. Switching records a
     /// message in the thread, so only an actual change is sent.
+    ///
+    /// The variant is part of the model reference. A caller that names
+    /// none (a client that predates variants) leaves the session's own
+    /// alone for as long as the model stays the same, so an effort level
+    /// set in the terminal survives a prompt from an older phone.
     private func v2Select(
-        sessionID: String, providerID: String?, modelID: String?, agent: String?
+        sessionID: String, providerID: String?, modelID: String?,
+        variant: String? = nil, agent: String?
     ) async throws {
         guard (providerID != nil && modelID != nil) || agent != nil else { return }
         let session = try await v2Session(sessionID)
         if let providerID, let modelID {
             let current = session["model"] as? [String: Any]
-            if current?["providerID"] as? String != providerID || current?["id"] as? String != modelID {
-                try await post(
-                    "/api/session/\(sessionID)/model",
-                    body: ["model": ["providerID": providerID, "id": modelID]]
-                )
+            let sameModel = current?["providerID"] as? String == providerID
+                && current?["id"] as? String == modelID
+            let sameVariant = variant == nil
+                || Self.named(variant: current?["variant"] as? String) == Self.named(variant: variant)
+            if !sameModel || !sameVariant {
+                // No variant in the reference is the model's default; the
+                // server accepts any string here, known to the model or not.
+                var reference = ["providerID": providerID, "id": modelID]
+                if let variant = Self.named(variant: variant) { reference["variant"] = variant }
+                try await post("/api/session/\(sessionID)/model", body: ["model": reference])
             }
         }
         if let agent, session["agent"] as? String != agent {
@@ -620,6 +644,7 @@ extension OpenCodeAdapter {
             if let model = message["model"] as? [String: Any] {
                 info["providerID"] = model["providerID"]
                 info["modelID"] = model["id"]
+                info["variant"] = model["variant"]
             }
             if let tokens = message["tokens"] { info["tokens"] = tokens }
             // Ordinals count per kind within a step, as the live events

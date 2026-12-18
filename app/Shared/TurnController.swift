@@ -94,6 +94,7 @@ final class TurnController: ObservableObject {
         _ text: String,
         attachments: PromptAttachments,
         model: AgentModel?,
+        variant: String? = nil,
         agent: String?,
         knownCommands: [AgentCommand],
         mcp: [String: Bool]? = nil
@@ -132,6 +133,8 @@ final class TurnController: ObservableObject {
         // choice the picker offers explicitly.
         request.providerID = model?.providerID
         request.modelID = model?.modelID
+        // Absent means the model has no effort levels to choose between.
+        request.variant = variant
         // Absent means OpenCode's own default (build).
         request.agent = agent
         // Absent means "leave the session's tool rules alone".

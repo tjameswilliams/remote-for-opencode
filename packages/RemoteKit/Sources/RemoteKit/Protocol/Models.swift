@@ -339,12 +339,16 @@ public struct AgentModel: Codable, Hashable, Identifiable, Sendable {
     public var reasoning: Bool?
     /// Can it accept images/files? Gates the attachment UI when that lands.
     public var attachment: Bool?
+    /// The model's variants, by id and in the order to offer them ("low",
+    /// "medium", "high"): OpenCode's name for reasoning effort levels. Nil
+    /// or empty when the model has none, or the Mac predates them.
+    public var variants: [String]?
 
     public var id: String { "\(providerID)/\(modelID)" }
 
     public init(
         providerID: String, modelID: String, name: String, provider: String,
-        reasoning: Bool? = nil, attachment: Bool? = nil
+        reasoning: Bool? = nil, attachment: Bool? = nil, variants: [String]? = nil
     ) {
         self.providerID = providerID
         self.modelID = modelID
@@ -352,6 +356,34 @@ public struct AgentModel: Codable, Hashable, Identifiable, Sendable {
         self.provider = provider
         self.reasoning = reasoning
         self.attachment = attachment
+        self.variants = variants
+    }
+
+    /// What a prompt's `variant` says to mean "this model's own default",
+    /// as opposed to saying nothing. It is OpenCode 2's id for the same.
+    public static let defaultVariant = "default"
+
+    /// The effort ladder, lowest first. OpenCode 1.x lists a model's
+    /// variants as an unordered object, so the order has to come from here.
+    private static let effortLadder = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+
+    /// Variant ids in the order to offer them: the known effort levels
+    /// lowest first, then anything else (a variant the user defined in
+    /// their config) by name.
+    public static func ordered(variants: [String]) -> [String] {
+        func rank(_ id: String) -> Int { effortLadder.firstIndex(of: id) ?? effortLadder.count }
+        return variants.filter { $0 != defaultVariant }.sorted {
+            (rank($0), $0) < (rank($1), $1)
+        }
+    }
+
+    /// A variant id as a menu or chip would say it: "xhigh" is "Extra
+    /// High", anything else is the id with its words capitalized.
+    public static func variantName(_ id: String) -> String {
+        if id == "xhigh" { return "Extra High" }
+        return id.split(whereSeparator: { $0 == "-" || $0 == "_" })
+            .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+            .joined(separator: " ")
     }
 }
 
@@ -521,13 +553,18 @@ public struct TurnUsage: Codable, Equatable, Sendable {
     /// one the thread last ran with, whichever client drove it. What a
     /// thread's model picker settles on when nobody has picked here.
     public var model: String?
+    /// The variant (effort level) that step ran with, when it named one.
+    /// Travels with `model` for the same reason.
+    public var variant: String?
 
     public init(
         input: Int? = nil, output: Int? = nil, reasoning: Int? = nil,
         cacheRead: Int? = nil, cacheWrite: Int? = nil,
-        cost: Double? = nil, contextLimit: Int? = nil, model: String? = nil
+        cost: Double? = nil, contextLimit: Int? = nil, model: String? = nil,
+        variant: String? = nil
     ) {
         self.model = model
+        self.variant = variant
         self.input = input
         self.output = output
         self.reasoning = reasoning

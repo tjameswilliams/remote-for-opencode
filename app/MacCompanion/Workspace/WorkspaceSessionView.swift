@@ -167,7 +167,9 @@ struct WorkspaceSessionView: View {
             NSApp.dockTile.badgeLabel = nil
             activity.leave(turn.session, running: turn.running)
         }
-        .onChange(of: turn.usage?.model) { model.observe(model: turn.usage?.model) }
+        .onChange(of: turn.usage?.model) {
+            model.observe(model: turn.usage?.model, effort: turn.usage?.variant)
+        }
         .onChange(of: attachments.error) {
             if let message = attachments.error { turn.error = message }
         }
@@ -238,6 +240,7 @@ struct WorkspaceSessionView: View {
             text,
             attachments: attachments,
             model: model.selected,
+            variant: model.wireVariant,
             agent: state.agents.selected?.name,
             knownCommands: state.commands.commands,
             mcp: mcp.wireMap

@@ -278,7 +278,8 @@ struct OpenCodeAdapter {
                     provider: providerName,
                     reasoning: capabilities?["reasoning"] as? Bool,
                     attachment: (capabilities?["attachment"] as? Bool)
-                        ?? (input?["image"] as? Bool)
+                        ?? (input?["image"] as? Bool),
+                    variants: Self.variants(in: model["variants"])
                 ))
             }
         }
@@ -441,13 +442,14 @@ struct OpenCodeAdapter {
     /// depends on their template syntax.
     func runCommand(
         sessionID: String, directory: String, command: String, arguments: String,
-        providerID: String?, modelID: String?, attachments: [Attachment] = [],
-        agent: String? = nil
+        providerID: String?, modelID: String?, variant: String? = nil,
+        attachments: [Attachment] = [], agent: String? = nil
     ) async throws {
         if api == .v2 {
             return try await v2RunCommand(
                 sessionID: sessionID, directory: directory, command: command, arguments: arguments,
-                providerID: providerID, modelID: modelID, attachments: attachments, agent: agent
+                providerID: providerID, modelID: modelID, variant: variant,
+                attachments: attachments, agent: agent
             )
         }
         // OpenCode answers an unregistered command name with a bare 500
@@ -462,6 +464,7 @@ struct OpenCodeAdapter {
         // This endpoint takes the model as one "provider/model" string,
         // unlike prompt_async's object. An adapter's whole job.
         if let providerID, let modelID { body["model"] = "\(providerID)/\(modelID)" }
+        if let variant = Self.named(variant: variant) { body["variant"] = variant }
         if let agent { body["agent"] = agent }
         if !attachments.isEmpty {
             body["parts"] = try Self.parts(for: attachments)
@@ -753,9 +756,6 @@ struct OpenCodeAdapter {
         }
     }
 
-    // MARK: - v1: prompt
-
-    func createSession(directory: String) async throws -> String {
     /// The subagent sessions under `threads`, at any depth, each naming
     /// its parent, oldest first so a thread's subagents read in the order
     /// they were started. One request whatever the number of threads: the
@@ -804,6 +804,9 @@ struct OpenCodeAdapter {
         return found
     }
 
+    // MARK: - v1: prompt
+
+    func createSession(directory: String) async throws -> String {
         if api == .v2 { return try await v2CreateSession(directory: directory) }
         let json = try await post("/session", directory: directory) as? [String: Any] ?? [:]
         guard let id = json["id"] as? String else {
@@ -820,13 +823,14 @@ struct OpenCodeAdapter {
 
     func promptAsync(
         sessionID: String, directory: String, text: String,
-        providerID: String, modelID: String, attachments: [Attachment] = [],
-        agent: String? = nil
+        providerID: String, modelID: String, variant: String? = nil,
+        attachments: [Attachment] = [], agent: String? = nil
     ) async throws {
         if api == .v2 {
             return try await v2Prompt(
                 sessionID: sessionID, directory: directory, text: text,
-                providerID: providerID, modelID: modelID, attachments: attachments, agent: agent
+                providerID: providerID, modelID: modelID, variant: variant,
+                attachments: attachments, agent: agent
             )
         }
         let parts: [[String: Any]] = [["type": "text", "text": text]]
@@ -835,10 +839,29 @@ struct OpenCodeAdapter {
             "model": ["providerID": providerID, "modelID": modelID],
             "parts": parts,
         ]
+        // 1.x takes the variant with each prompt; leaving it out is the
+        // model's default.
+        if let variant = Self.named(variant: variant) { body["variant"] = variant }
         if let agent { body["agent"] = agent }
         try await post(
             "/session/\(sessionID)/prompt_async", directory: directory, body: body
         )
+    }
+
+    /// A model's variant ids from 1.x's catalog, where they are the keys
+    /// of an object whose values are the settings each applies. One the
+    /// user's config switched off is not offered.
+    static func variants(in value: Any?) -> [String]? {
+        guard let table = value as? [String: Any] else { return nil }
+        let ids = table.filter { ($0.value as? [String: Any])?["disabled"] as? Bool != true }.keys
+        return ids.isEmpty ? nil : AgentModel.ordered(variants: Array(ids))
+    }
+
+    /// The variant to name to OpenCode: nil for none and for the model's
+    /// default, which both versions express by leaving the field out.
+    static func named(variant: String?) -> String? {
+        guard let variant, !variant.isEmpty, variant != AgentModel.defaultVariant else { return nil }
+        return variant
     }
 
     /// Attachments as OpenCode parts. Images and PDFs ride as file parts
@@ -1128,6 +1151,7 @@ struct OpenCodeAdapter {
         else { return nil }
         usage.contextLimit = try? await contextLimit(for: info)
         usage.model = Self.modelID(of: info)
+        usage.variant = Self.named(variant: info["variant"] as? String)
         // Cost is the one number that is meant to accumulate; the session
         // record carries the running total.
         let session = api == .v2

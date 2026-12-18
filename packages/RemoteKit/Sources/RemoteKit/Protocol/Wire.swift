@@ -70,6 +70,11 @@ public enum Wire {
         public var arguments: String?
         public var providerID: String?
         public var modelID: String?
+        /// prompt: the model variant (effort level) to run with. Absent
+        /// says nothing, which is what a client that predates variants
+        /// sends; `AgentModel.defaultVariant` asks for the model's own
+        /// default; anything else is one of the model's `variants`.
+        public var variant: String?
         /// permission: which pending request this answers.
         public var permissionID: String?
         /// permission: "once" | "always" | "reject".
@@ -96,16 +101,16 @@ public enum Wire {
         /// sessions: filter server-side rather than shipping everything and
         /// filtering on the phone — the session list can be thousands long.
         public var search: String?
-        /// prompt: which MCP servers' tools this conversation exposes,
-        /// keyed by server name; always the complete set, so the session's
-        /// rules on the Mac become exactly this map. Absent when the
-        /// conversation has nothing to say (never touched, nothing off),
-        /// which is what keeps an oblivious client from erasing rules
         /// sessions: also send the subagent sessions of the threads in the
         /// list, each naming its `parent`, after the threads themselves.
         /// A client that doesn't ask gets threads only, so one that knows
         /// nothing of subagents never shows them as threads.
         public var subagents: Bool?
+        /// prompt: which MCP servers' tools this conversation exposes,
+        /// keyed by server name; always the complete set, so the session's
+        /// rules on the Mac become exactly this map. Absent when the
+        /// conversation has nothing to say (never touched, nothing off),
+        /// which is what keeps an oblivious client from erasing rules
         /// another one set. "mcp" (list) answers with the same names.
         public var mcp: [String: Bool]?
         /// mcp.save: the server definition to add or replace in the Mac's

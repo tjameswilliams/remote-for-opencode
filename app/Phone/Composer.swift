@@ -59,14 +59,16 @@ struct Composer: View {
             .onTapGesture { focused = true }
             .padding(.bottom, 6)
 
-            // Spelled out where there is room; agent and tools fold to
-            // icons where there is not (a small phone, the cover screen of
-            // a folding one, a split-screen half). Past that the model
-            // name truncates, which is the last resort because it is the
-            // chip people read most.
+            // Spelled out where there is room; the agent folds to an icon
+            // where there is not (a small phone, the cover screen of a
+            // folding one, a split-screen half), and then the effort
+            // level folds to a glyph. Past that the model name truncates,
+            // which is the last resort because it is the chip people read
+            // most.
             ViewThatFits(in: .horizontal) {
                 controls(compact: false)
                 controls(compact: true)
+                controls(compact: true, tight: true)
             }
         }
         // Room around the text on the top and sides; the bottom stays
@@ -123,18 +125,18 @@ struct Composer: View {
         }
     }
 
-    private func controls(compact: Bool) -> some View {
+    private func controls(compact: Bool, tight: Bool = false) -> some View {
         HStack(spacing: 8) {
             addMenu
             // Always present, even before the catalogue arrives:
             // hiding it made a failed fetch look like a missing
             // feature, which is exactly how it was first reported.
-            ModelMenu(choice: models)
+            // It takes the row's spare width before the spacer does, so
+            // the name is cut only when there is none left.
+            ModelMenu(choice: models, compact: tight)
+                .layoutPriority(1)
             if !agents.agents.isEmpty {
                 AgentMenu(agents: agents, compact: compact)
-            }
-            if mcp.configured {
-                McpMenu(mcp: mcp, compact: compact)
             }
             Spacer(minLength: 4)
             if !dictation.unavailable {
@@ -245,16 +247,37 @@ struct Composer: View {
             } label: {
                 Label("Paste Image", systemImage: "doc.on.clipboard")
             }
+            // Which MCP servers' tools the conversation gets. It is set
+            // once and left, so it lives here and not in the row, whose
+            // width the model's name needs more. Only there when the
+            // user's OpenCode has MCP servers at all.
+            if mcp.configured {
+                Divider()
+                Menu {
+                    McpMenuItems(mcp: mcp)
+                } label: {
+                    Label(mcp.label, systemImage: "wrench.and.screwdriver")
+                }
+            }
         } label: {
+            // Tinted while some servers are off: a conversation missing
+            // tools it usually has is worth saying where it can be seen.
             Image(systemName: "plus")
                 .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(mcp.filtered ? Color.clay : Color.primary)
                 .frame(width: 36, height: 36)
-                .background(Circle().fill(Color.primary.opacity(0.08)))
+                .background(Circle().fill(mcp.filtered
+                    ? Color.clay.opacity(0.15) : Color.primary.opacity(0.08)))
         }
         // Menu tints its label with the accent colour; these are chrome,
         // not calls to action — the send button is the only accent here.
         .tint(.primary)
-        .accessibilityLabel("Add files to the conversation")
+        .accessibilityLabel(addLabel)
+    }
+
+    private var addLabel: String {
+        guard mcp.configured else { return "Add files to the conversation" }
+        return "Add files, or choose tools: \(mcp.enabledCount) of \(mcp.servers.count) MCP servers on"
     }
 }
 

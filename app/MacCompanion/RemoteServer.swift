@@ -965,6 +965,7 @@ enum TurnRunner {
                             sessionID: sessionID, directory: directory, command: command,
                             arguments: request.arguments ?? "",
                             providerID: providerID, modelID: modelID,
+                            variant: request.variant,
                             attachments: attachments, agent: request.agent
                         )
                     } else {
@@ -972,6 +973,7 @@ enum TurnRunner {
                             sessionID: sessionID, directory: directory,
                             text: request.text ?? "",
                             providerID: providerID!, modelID: modelID!,
+                            variant: request.variant,
                             attachments: attachments, agent: request.agent
                         )
                     }
@@ -1270,6 +1272,7 @@ enum TurnRunner {
                     usage.contextLimit = contextLimits?["\(providerID)/\(modelID)"]
                 }
                 usage.model = OpenCodeAdapter.modelID(of: info)
+                usage.variant = OpenCodeAdapter.named(variant: info["variant"] as? String)
                 usage.cost = sessionCost
                 guard usage != lastUsage else { continue }
                 lastUsage = usage

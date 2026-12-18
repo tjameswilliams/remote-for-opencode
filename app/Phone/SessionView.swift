@@ -259,7 +259,9 @@ struct SessionView: View {
             if onTop { activity.enter(id) }
             if turn.running { activity.turn(id, running: true) }
         }
-        .onChange(of: turn.usage?.model) { model.observe(model: turn.usage?.model) }
+        .onChange(of: turn.usage?.model) {
+            model.observe(model: turn.usage?.model, effort: turn.usage?.variant)
+        }
         .animation(.easeOut(duration: 0.15), value: paletteMatches?.count)
         .animation(.easeOut(duration: 0.2), value: turn.permission?.id)
         .animation(.easeOut(duration: 0.2), value: turn.question?.id)
@@ -331,6 +333,7 @@ struct SessionView: View {
             text,
             attachments: attachments,
             model: model.selected,
+            variant: model.wireVariant,
             agent: agents.selected?.name,
             knownCommands: commands.commands,
             mcp: mcp.wireMap

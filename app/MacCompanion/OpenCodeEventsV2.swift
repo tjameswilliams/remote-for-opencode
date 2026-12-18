@@ -30,7 +30,7 @@ import Foundation
 /// an id, so the tool's name and input are remembered from earlier ones.
 /// Used from a single task, never shared.
 final class OpenCodeEventsV2: @unchecked Sendable {
-    private var models: [String: (providerID: String, modelID: String)] = [:]
+    private var models: [String: (providerID: String, modelID: String, variant: String?)] = [:]
     private var toolNames: [String: String] = [:]
     private var toolInputs: [String: [String: Any]] = [:]
     private var toolMetadata: [String: [String: Any]] = [:]
@@ -57,6 +57,7 @@ final class OpenCodeEventsV2: @unchecked Sendable {
             if let model = models[messageID] {
                 info["providerID"] = model.providerID
                 info["modelID"] = model.modelID
+                if let variant = model.variant { info["variant"] = variant }
             }
             if let tokens { info["tokens"] = tokens }
             return v1("message.updated", ["info": info])
@@ -66,7 +67,7 @@ final class OpenCodeEventsV2: @unchecked Sendable {
         case "session.step.started":
             if let model = data["model"] as? [String: Any],
                let providerID = model["providerID"] as? String, let id = model["id"] as? String {
-                models[messageID] = (providerID, id)
+                models[messageID] = (providerID, id, model["variant"] as? String)
             }
             return [assistant(tokens: nil)]
         case "session.step.ended":

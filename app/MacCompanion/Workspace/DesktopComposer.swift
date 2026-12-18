@@ -55,7 +55,10 @@ struct DesktopComposer: View {
                 // Always present, even before the catalogue arrives:
                 // hiding it made a failed fetch look like a missing
                 // feature, which is exactly how it was first reported.
+                // It takes the row's spare width before the spacer does,
+                // so a narrow window cuts the name only when it must.
                 ModelMenu(choice: models)
+                    .layoutPriority(1)
                 if !agents.agents.isEmpty {
                     AgentMenu(agents: agents)
                 }

@@ -107,6 +107,20 @@ have already observed.
   now in the history, every turn after it (seen 2026-09-09). The companion
   therefore inlines text-like attachments as text parts (`AttachmentDelivery`)
   and refuses the rest; the phone refuses them at the picker.
+- Effort: OpenCode calls a model's reasoning effort levels "variants".
+  `GET /config/providers` lists them per model as an object keyed by
+  variant id (`{"low": {reasoningEffort: "low"}, "high": {…}}`, `{}` for a
+  model with none; `disabled: true` on one the config switched off), and
+  `prompt_async` and `/command` take the id as a top-level `variant`
+  string; leaving it out is the model's default. The `models` answer
+  carries them as `AgentModel.variants`, ordered lowest effort first by
+  the companion (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`,
+  `max`, then anything else by name), because a JSON object has no order.
+  A prompt's `variant` has three readings: absent says nothing (a client
+  that predates variants, or a model without any), `"default"` asks for
+  the model's own default, anything else is a variant id. The companion
+  does not check the id against the model; the client offers only what
+  the catalogue lists. Verified on 1.18.15 and 2.1.4, 2026-12-18.
 - Stream: `GET /event?directory=…` (SSE). One subscription per instance;
   `/global/event` exists for all-instance coverage.
 - The first event of a prompt turn is `{kind: "status", session}`: the id
@@ -499,6 +513,10 @@ Two sources with different lifetimes:
   A client with no model pick on record for the thread adopts it, so a
   thread opened for the first time continues on the model it last ran
   with, not on whatever was picked most recently elsewhere.
+- `usage.variant` is the variant that message ran with (`info.variant`
+  on 1.x, `model.variant` on 2.x), absent for the model's default. It is
+  adopted together with `usage.model`, so an effort level chosen in the
+  terminal shows on the chip of a thread opened here for the first time.
 - Cold load: a `transcript` answer appends one `usage` event after the
   parts and diff, read from the last assistant message with non-zero
   tokens in `GET /session/{id}/message` (cost from `GET /session/{id}`),
@@ -631,6 +649,7 @@ back into the 1.x shapes, so nothing past the adapter branches.
 | Directory | `?directory=` | `?location[directory]=`; session create takes it in the body as `location: {directory}` and silently uses the server's cwd otherwise |
 | Envelope | bare JSON | mostly `{location, data}`; `/api/project`, `/api/info`, `/api/location` are bare |
 | Prompt | `prompt_async` with `parts`, `model`, `agent` | `POST /api/session/{id}/prompt` with `text` + `files[{uri}]` (data: URIs work); model and agent are session state (`POST …/model`, `…/agent`) |
+| Variants (effort) | object keyed by id on each model; `variant` on the prompt | array of `{id, settings}` on each model in `GET /api/model`; part of the session's model reference (`POST …/model {model: {providerID, id, variant?}}`), read back as `"default"` when unset; any string is accepted and stored, known to the model or not; a change of variant alone records a `model-switched` message like a change of model, so the adapter posts only on a real change, and a prompt with no `variant` leaves the session's alone while the model stays the same |
 | Events | per-instance `/event`, `message.part.*` | one global `/api/event`; `session.step.*`, `session.text|reasoning.started/delta/ended`, `session.tool.*`; a turn ends with `session.execution.succeeded|failed|interrupted` (no `session.idle`); heartbeat is an SSE comment, so the adapter makes its own |
 | Messages | info + parts | one record per message, `content[]` on assistants; paged (max 200) |
 | Per-turn diffs | stored on user messages | computed: `GET /api/session/{id}/diff?from=<user message id>` |
