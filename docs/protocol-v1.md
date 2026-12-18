@@ -70,6 +70,15 @@ have already observed.
   `roots=true` leaves out subagent sessions (verified 1.18.15; without it a
   subagent's session listed as a thread of its own); the companion also
   drops any item with a `parentID`. 2.x: `GET /api/session?parentID=null`.
+- With `subagents: true` on the request, the answer also carries the
+  subagent sessions under those threads, at any depth, after the threads
+  and oldest first, each with `parent` (its `parentID`). They come from one
+  more request for the 400 most recent sessions of every kind (1.x the same
+  endpoint without `roots`, 2.x `GET /api/session` without `parentID`;
+  verified 2.1.4), kept when their parent chain ends at a listed thread.
+  Clients show them as rows indented under the thread, opened read-only
+  like a subagent card. A client that does not ask gets threads only, and
+  an older companion ignores the flag.
 - Each session also carries `busy` and `finished`, which OpenCode does not
   report in the list: the companion fills them in from the event feed it
   already reads (`SessionActivity`). `busy` is true from a session's first

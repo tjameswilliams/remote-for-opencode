@@ -10,6 +10,12 @@ import SwiftUI
 struct HomeView: View {
     @State private var projects: [Project] = []
     @State private var sessions: [Session] = []
+    /// The Mac's whole list: `sessions`, plus the subagent sessions that
+    /// sit under them. `sessions` stays threads only.
+    @State private var threads = SessionThreads()
+    /// Threads whose subagents the user has shown or hidden by hand, by
+    /// session id. Anything absent follows `showsSubagents`' default.
+    @State private var threadToggled: [String: Bool] = [:]
     /// Which threads are working, and which hold an unread answer.
     @ObservedObject private var activity = ThreadActivity.shared
     /// Disclosure the user has set by hand, by project id. Anything absent
@@ -158,6 +164,14 @@ struct HomeView: View {
     @ViewBuilder
     private var detail: some View {
         switch selection {
+        case let .session(session) where session.parent != nil:
+            // A subagent picked in the list: its own conversation, read
+            // only, exactly as its card in the thread opens it.
+            SubagentSessionView(route: SubagentRoute(
+                session: session.id, project: session.directory ?? "",
+                title: session.title ?? "Subagent", agent: nil
+            ))
+            .id(selection)
         case let .session(session):
             SessionView(
                 project: session.directory ?? "", session: session.id,
@@ -259,8 +273,11 @@ struct HomeView: View {
             // so while one is and this list is on screen, it asks again
             // until the thread stops: that is what turns its pulsing dot
             // into an unread one.
-            .task(id: sessions.contains { $0.busy == true }) {
-                guard sessions.contains(where: { $0.busy == true }) else { return }
+            // A turn streaming on this device counts too (the list stays
+            // beside it on a wide window): it can start a subagent at any
+            // moment, and its row should appear while it works.
+            .task(id: polling) {
+                guard polling else { return }
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(4))
                     guard !Task.isCancelled else { return }
@@ -338,8 +355,9 @@ struct HomeView: View {
         #if DEBUG
         if let mock = Self.harnessData {
             projects = mock.projects
-            sessions = mock.sessions
-            activity.observe(mock.sessions)
+            threads = SessionThreads(mock.sessions)
+            sessions = threads.threads
+            activity.observe(sessions)
             waiting = mock.waiting
             reachable = true
             if selection == nil, let id = Self.harnessSelection,
@@ -561,6 +579,10 @@ struct HomeView: View {
         }
     }
 
+    private var polling: Bool {
+        activity.streaming || sessions.contains { $0.busy == true }
+    }
+
     private func isExpanded(_ group: ProjectGroup) -> Bool {
         // A search result that stayed folded would be a result withheld.
         if !search.isEmpty { return true }
@@ -586,6 +608,11 @@ struct HomeView: View {
                     }
                     ForEach(group.sessions.prefix(visibleCount(group))) { session in
                         sessionRow(session)
+                        if showsSubagents(session) {
+                            ForEach(threads.subagents(of: session.id)) { row in
+                                subagentRow(row)
+                            }
+                        }
                     }
                     showMoreRow(group)
                 }
@@ -683,13 +710,74 @@ struct HomeView: View {
         }
     }
 
+    /// Whether a thread's subagents are listed under it. By default only
+    /// where they matter right now: under the thread on screen (or the
+    /// thread of the subagent on screen), and under any thread with a
+    /// subagent at work.
+    private func showsSubagents(_ session: Session) -> Bool {
+        guard threads.hasSubagents(session.id) else { return false }
+        if let toggled = threadToggled[session.id] { return toggled }
+        if case let .session(selected) = selection,
+           threads.thread(of: selected.id)?.id == session.id {
+            return true
+        }
+        return threads.subagents(of: session.id).contains { $0.session.busy == true }
+    }
+
+    /// A subagent under the thread that started it, one step in per level.
+    /// Choosing it opens its own conversation, read only.
+    private func subagentRow(_ row: SessionThreads.Row) -> some View {
+        NavigationLink(value: Destination.session(row.session)) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.turn.down.right")
+                    .font(.caption)
+                    .foregroundStyle(Color.inkFaint)
+                Text(row.session.title ?? "Subagent")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.inkMuted)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                ThreadStatusDot(status: activity.status(ofSubagent: row.session))
+            }
+            .padding(.leading, indent + CGFloat(row.depth) * 14)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Subagent, \(row.session.title ?? "untitled")")
+        }
+    }
+
     /// No directory subtitle here: the project row above already says it.
+    /// A thread that started subagents carries a count that shows or
+    /// hides them.
     private func sessionRow(_ session: Session) -> some View {
         NavigationLink(value: Destination.session(session)) {
             HStack(spacing: 8) {
                 Text(session.title ?? "Untitled session")
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if threads.hasSubagents(session.id) {
+                    let count = threads.subagents(of: session.id).count
+                    Button {
+                        withAnimation(Motion.easeOut(0.25)) {
+                            threadToggled[session.id] = !showsSubagents(session)
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("\(count)")
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .rotationEffect(.degrees(showsSubagents(session) ? 90 : 0))
+                        }
+                        .font(.caption)
+                        .foregroundStyle(Color.inkFaint)
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(
+                        "\(count) \(count == 1 ? "subagent" : "subagents"), \(showsSubagents(session) ? "shown" : "hidden")"
+                    )
+                }
                 ThreadStatusDot(status: activity.status(of: session))
             }
             .padding(.leading, indent)
@@ -777,13 +865,16 @@ struct HomeView: View {
         #endif
         var request = Wire.Request(kind: "sessions")
         request.search = search.isEmpty ? nil : search
+        request.subagents = true
         for await event in CompanionLink().run(request) {
             switch event.kind {
             case "sessions":
-                let fresh = event.sessions ?? []
+                let all = SessionThreads(event.sessions ?? [])
+                let fresh = all.threads
                 // Asked again every few seconds while a thread works; an
                 // unchanged list is not worth a redraw.
                 if fresh != sessions { sessions = fresh }
+                if all != threads { threads = all }
                 activity.observe(fresh)
             case "failed": if !quiet { error = event.text }
             default: break

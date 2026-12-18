@@ -60,7 +60,9 @@ struct WorkspaceWindow: View {
             // with no chat folder).
             let fallback = state.chatProject ?? state.projects.first
             switch state.selection {
-            case let .session(session):
+            case let .session(selected):
+                // From a subagent's row, "where you are" is its thread.
+                let session = state.threads.thread(of: selected.id) ?? selected
                 if let project = state.projects.first(where: { $0.worktree == session.directory }) {
                     state.selection = .project(project)
                 } else if let fallback {
@@ -146,7 +148,8 @@ struct WorkspaceWindow: View {
         guard state.selection == nil, !storedSelection.isEmpty else { return }
         if storedSelection.hasPrefix("session:") {
             let id = String(storedSelection.dropFirst("session:".count))
-            if let session = state.sessions.first(where: { $0.id == id }) {
+            if let session = state.sessions.first(where: { $0.id == id })
+                ?? state.threads.subagent(id) {
                 state.selection = .session(session)
             }
         } else if storedSelection.hasPrefix("project:") {
@@ -207,7 +210,23 @@ struct WorkspaceWindow: View {
         default:
             nil
         }
-        if let target {
+        if case let .session(session) = state.selection, session.parent != nil {
+            // A subagent picked in the sidebar: its own conversation, read
+            // only, exactly as its card in the thread opens it.
+            NavigationStack {
+                SubagentSessionView(
+                    route: SubagentRoute(
+                        session: session.id, project: session.directory ?? "",
+                        title: session.title ?? "Subagent", agent: nil
+                    ),
+                    makeLink: state.makeLink
+                )
+                .navigationDestination(for: SubagentRoute.self) { route in
+                    SubagentSessionView(route: route, makeLink: state.makeLink)
+                }
+            }
+            .id(state.paneKey)
+        } else if let target {
             // A stack inside the pane so a subagent's conversation opens on
             // top of its parent with a Back button, while the sidebar keeps
             // the parent selected (and persisted). The key below resets the

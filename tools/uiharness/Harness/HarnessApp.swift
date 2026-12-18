@@ -89,7 +89,19 @@ struct HarnessView: View {
                 session("ses_dark", "Dark mode for the project grid", "portfolio-site", 300),
                 session("ses_images", "Speed up image loading", "portfolio-site", 2000),
                 session("ses_sync", "Sync notes across devices", "notes-ios", 4000),
-            ],
+            ] + (UserDefaults.standard.bool(forKey: "subagents") ? {
+                // `-subagents YES`: the working thread has started three,
+                // one of them from inside another.
+                var explore = session("ses_sub1", "Find every caller of /forecast", "weather-api", 8)
+                explore.parent = "ses_rate"
+                var limiter = session("ses_sub2", "Write the limiter middleware", "weather-api", 6)
+                limiter.parent = "ses_rate"
+                limiter.busy = true
+                var tests = session("ses_sub3", "Cover the 429 path in tests", "weather-api", 5)
+                tests.parent = "ses_sub2"
+                tests.busy = true
+                return [explore, limiter, tests]
+            }() : []),
             // `-asks NO` for a list with nothing waiting.
             waiting: UserDefaults.standard.object(forKey: "asks") as? String == "NO"
                 ? [] : [WaitingAsk(directory: "/Users/sam/code/weather-api", kind: .permission(ask))]

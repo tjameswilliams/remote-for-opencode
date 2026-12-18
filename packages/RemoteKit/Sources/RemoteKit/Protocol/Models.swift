@@ -94,10 +94,15 @@ public struct Session: Codable, Hashable, Identifiable, Sendable {
     /// it (and `updated`) with what it last showed the user to decide
     /// whether the thread has an answer nobody has read.
     public var finished: Date?
+    /// The session that started this one as a subagent. Only sent to a
+    /// client that asked for subagents with its list (`Request.subagents`);
+    /// such a session is a row under its parent's thread, never a thread
+    /// of its own.
+    public var parent: String?
 
     public init(
         id: String, title: String? = nil, directory: String? = nil, updated: Date? = nil,
-        busy: Bool? = nil, finished: Date? = nil
+        busy: Bool? = nil, finished: Date? = nil, parent: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -105,6 +110,7 @@ public struct Session: Codable, Hashable, Identifiable, Sendable {
         self.updated = updated
         self.busy = busy
         self.finished = finished
+        self.parent = parent
     }
 
     /// The latest moment anything is known to have happened here: what a

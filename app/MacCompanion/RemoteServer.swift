@@ -313,9 +313,15 @@ private final class Connection {
                      // sessions under projects now, and 20 recents would
                      // starve every project but the busiest one.
                      SessionActivity.shared.follow(adapter)
-                     e.sessions = SessionActivity.shared.stamp(
-                         try await adapter.sessions(limit: 100, search: request.search)
-                     )
+                     var sessions = try await adapter.sessions(limit: 100, search: request.search)
+                     // Only for a client that asked: one that knows
+                     // nothing of subagents would list them as threads.
+                     // Best effort, because the threads are the answer
+                     // and the rows under them an extra.
+                     if request.subagents == true {
+                         sessions += (try? await adapter.subagentSessions(under: sessions)) ?? []
+                     }
+                     e.sessions = SessionActivity.shared.stamp(sessions)
                      return [e] }
         case "agents":
             answer {

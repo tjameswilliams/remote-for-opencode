@@ -756,6 +756,54 @@ struct OpenCodeAdapter {
     // MARK: - v1: prompt
 
     func createSession(directory: String) async throws -> String {
+    /// The subagent sessions under `threads`, at any depth, each naming
+    /// its parent, oldest first so a thread's subagents read in the order
+    /// they were started. One request whatever the number of threads: the
+    /// most recent sessions of every kind, kept when their parent chain
+    /// ends at a listed thread. A subagent older than that window is still
+    /// reachable from its card in the transcript.
+    func subagentSessions(under threads: [Session], window: Int = 400) async throws -> [Session] {
+        guard !threads.isEmpty else { return [] }
+        let list: [[String: Any]]
+        if api == .v2 {
+            list = try await v2Get("/api/session?limit=\(window)&order=desc") as? [[String: Any]] ?? []
+        } else {
+            list = try await get("/experimental/session?limit=\(window)") as? [[String: Any]] ?? []
+        }
+        func created(_ item: [String: Any]) -> Double {
+            (item["time"] as? [String: Any])?["created"] as? Double ?? 0
+        }
+        var pending = list.filter { $0["parentID"] is String }.sorted { created($0) < created($1) }
+        var known = Set(threads.map(\.id))
+        var found: [Session] = []
+        // A subagent's own subagents join once their parent has; each pass
+        // takes one more level, and stops when a pass adds nothing.
+        while true {
+            let (joined, rest) = pending.reduce(into: ([[String: Any]](), [[String: Any]]())) { split, item in
+                if let parent = item["parentID"] as? String, known.contains(parent) {
+                    split.0.append(item)
+                } else {
+                    split.1.append(item)
+                }
+            }
+            guard !joined.isEmpty else { break }
+            pending = rest
+            for item in joined {
+                guard let id = item["id"] as? String, known.insert(id).inserted else { continue }
+                let time = item["time"] as? [String: Any]
+                found.append(Session(
+                    id: id,
+                    title: item["title"] as? String,
+                    directory: item["directory"] as? String
+                        ?? (item["location"] as? [String: Any])?["directory"] as? String,
+                    updated: (time?["updated"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) },
+                    parent: item["parentID"] as? String
+                ))
+            }
+        }
+        return found
+    }
+
         if api == .v2 { return try await v2CreateSession(directory: directory) }
         let json = try await post("/session", directory: directory) as? [String: Any] ?? [:]
         guard let id = json["id"] as? String else {

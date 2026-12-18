@@ -66,6 +66,17 @@ final class ThreadActivity: ObservableObject {
         return activity > mark ? .unread : nil
     }
 
+    /// A subagent's row: working or nothing. What it finished with is
+    /// reported in its thread, so it never holds an unread dot of its own.
+    func status(ofSubagent session: Session) -> ThreadStatus? {
+        session.busy == true ? .working : nil
+    }
+
+    /// This device is streaming a turn somewhere. A turn can start
+    /// subagents at any moment, so a list showing them keeps asking while
+    /// this holds, whatever its own copy says about who is busy.
+    var streaming: Bool { !running.isEmpty }
+
     /// The loudest status among a folded project's threads.
     func status(of sessions: [Session]) -> ThreadStatus? {
         var unread = false

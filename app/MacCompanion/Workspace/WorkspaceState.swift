@@ -59,6 +59,7 @@ final class WorkspaceState: ObservableObject {
         fileBrowsers = [:]
         selection = nil
         sessions = []
+        threads = SessionThreads()
         projects = []
         error = nil
         search = ""
@@ -83,6 +84,13 @@ final class WorkspaceState: ObservableObject {
     /// would vanish; every replacement re-points the selection at the
     /// list's copy of the same conversation.
     @Published var sessions: [Session] = [] {
+        didSet { syncSelection() }
+    }
+    /// The Mac's whole list: `sessions`, plus the subagent sessions that
+    /// sit under them in the sidebar. `sessions` stays threads only, so
+    /// everything that walks it (grouping, stepping, counts) never meets a
+    /// subagent posing as a thread.
+    @Published private(set) var threads = SessionThreads() {
         didSet { syncSelection() }
     }
     @Published var error: String?
@@ -123,7 +131,8 @@ final class WorkspaceState: ObservableObject {
     /// and refresh. Same id, so the pane itself stays put.
     private func syncSelection() {
         guard case let .session(selected) = selection,
-              let fresh = sessions.first(where: { $0.id == selected.id }),
+              let fresh = sessions.first(where: { $0.id == selected.id })
+                ?? threads.subagent(selected.id),
               fresh != selected
         else { return }
         selection = .session(fresh)
@@ -227,13 +236,18 @@ final class WorkspaceState: ObservableObject {
     func loadSessions(quiet: Bool = false) async {
         var request = Wire.Request(kind: "sessions")
         request.search = search.isEmpty ? nil : search
+        request.subagents = true
         for await event in makeLink().run(request) {
             switch event.kind {
             case "sessions":
-                let fresh = event.sessions ?? []
+                let all = SessionThreads(event.sessions ?? [])
+                let fresh = all.threads
                 // Polled every few seconds while a thread works; an
                 // unchanged list is not worth a redraw.
                 if fresh != sessions { sessions = fresh }
+                if all != threads { threads = all }
+                // Threads only: a subagent's row says when it is working,
+                // and its answer is its thread's to announce.
                 ThreadActivity.shared.observe(fresh)
             case "failed": if !quiet { error = event.text }
             default: break
